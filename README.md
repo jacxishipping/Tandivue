@@ -143,6 +143,8 @@ dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-trans
 ./scripts/publish-windows.ps1
 ```
 
+The `-- (Get-Command node -CommandType Application).Source` suffix on the native checks command is required: the runner needs the Node.js executable path for its child-process checks, and if the argument is omitted or split by spaces in the path, it exits non-zero and prints the corrected invocation.
+
 For an isolated Windows UI smoke test after publishing, run `./scripts/test-native-ui.ps1`; add `-LiveCapture` to start the real engine and authenticated gateway, exercise polling, then crash the test app’s own gateway and verify session cleanup. It closes only its own test app and stores nonsecret settings in an isolated ignored folder. It does not prove browser decoding, remote input, clipboard, or cross-machine streaming.
 
 The typecheck command generates Next.js route types first, so it also works before the first production build. Use `.dotnet/dotnet.exe` for the native commands if the workspace SDK is not on PATH. Publishing additionally requires the matching Node license as described above.

@@ -58,7 +58,20 @@ File.WriteAllText(settingsPath, "not json");
 Check(HostStartup.LoadSettings(settingsPath, settings) == settings, "corrupt settings recover");
 File.Delete(settingsPath);
 Directory.Delete(folder);
-if (args.Length != 1) throw new Exception("Supply the Node.js executable for child-process checks.");
+if (args.Length != 1)
+{
+    Console.Error.WriteLine(
+        $"Error: expected exactly 1 argument (the Node.js executable path) but received {args.Length}." +
+        Environment.NewLine +
+        "Invoke the native test runner as:" +
+        Environment.NewLine +
+        "  $nodeExe = (Get-Command node -CommandType Application).Source" +
+        Environment.NewLine +
+        "  dotnet run --project tests/native/NativeChecks.csproj -c Release -- \"$nodeExe\"" +
+        Environment.NewLine +
+        "Note: $nodeExe must be resolved and forwarded in the same step as the dotnet run invocation.");
+    Environment.Exit(1);
+}
 ProcessStartInfo Child(string script)
 {
     var info = new ProcessStartInfo(args[0]);
