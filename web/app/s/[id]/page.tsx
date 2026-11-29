@@ -1,21 +1,22 @@
 'use client';
 import {configuredOrigin} from '../../../../bridge/origin.mjs';
 import {use,useEffect,useState,useCallback} from 'react';
-import {Stream} from '../../../components/stream';import {Button} from '../../../components/ui';
+import {Stream} from '../../../components/stream';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
 export default function Viewer({params}:{params:Promise<{id:string}>}){
  const {id}=use(params);
  const [connection,setConnection]=useState<{endpoint:string;token:string}|null>(null);
  const [control,setControl]=useState(false);
  const [controlActive,setControlActive]=useState(false);
  const [fullscreen,setFullscreen]=useState(false);
- const [notice,setNotice]=useState('');
- const release=useCallback((message:string)=>{setControl(false);setControlActive(false);setNotice(message);},[]);
+ const [toaster]=useState(()=>createToaster());
+ const release=useCallback((message:string)=>{setControl(false);setControlActive(false);toaster.error(message);},[toaster]);
  const handleControlState=useCallback((active:boolean)=>{setControlActive(active);},[]);
  useEffect(()=>{
   const p=new URLSearchParams(location.hash.slice(1));
   const endpoint=p.get('endpoint'),token=p.get('token');
-  if(endpoint&&token){try{setConnection({endpoint:configuredOrigin(endpoint),token});}catch(error){setNotice((error as Error).message);}}
- },[]);
+  if(endpoint&&token){try{setConnection({endpoint:configuredOrigin(endpoint),token});}catch(error){toaster.error((error as Error).message);}}
+ },[toaster]);
+ useEffect(()=>()=>toaster.dismiss(),[toaster]);
  useEffect(()=>{
   const sync=()=>setFullscreen(!!document.fullscreenElement);
   document.addEventListener('fullscreenchange',sync);
@@ -23,7 +24,7 @@ export default function Viewer({params}:{params:Promise<{id:string}>}){
  },[]);
  function toggleFullscreen(){
   const op=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen();
-  op.catch(()=>setNotice('Fullscreen is unavailable in this browser.'));
+  op.catch(()=>toaster.error('Fullscreen is unavailable in this browser.'));
  }
- return <main className="viewer"><div className="viewer-toolbar"><strong>▣ Tandivue</strong><span>{control?(controlActive?'Controlling':'Requesting control…'):'View only'}</span><Button onClick={()=>{setNotice('');setControl(v=>!v);}}>{control?'Release control':'Request control'}</Button><Button onClick={toggleFullscreen}>{fullscreen?'Exit fullscreen':'Fullscreen'}</Button></div>{notice&&<div className="viewer-notice" role="status">{notice}<Button aria-label="Dismiss notice" onClick={()=>setNotice('')}>×</Button></div>}{connection?<Stream {...connection} id={id} control={control} onControlState={handleControlState} onControlEnded={release}/>:<div className="empty"><h1>This link is incomplete</h1><p>Ask the host for the full share link, including its private fragment.</p></div>}</main>;
+ return <main className="viewer"><Toolbar className="viewer-toolbar" aria-label="Viewer"><strong>▣ Tandivue</strong><span>{control?(controlActive?'Controlling':'Requesting control…'):'View only'}</span><ToolbarButton onClick={()=>setControl(v=>!v)}>{control?'Release control':'Request control'}</ToolbarButton><ToolbarButton onClick={toggleFullscreen}>{fullscreen?'Exit fullscreen':'Fullscreen'}</ToolbarButton></Toolbar><ToastRegion toaster={toaster} className="toast-region" aria-label="Viewer notifications">{()=><Toast className="toast"><ToastTitle/><ToastDescription/></Toast>}</ToastRegion>{connection?<Stream {...connection} id={id} control={control} onControlState={handleControlState} onControlEnded={release}/>:<div className="empty"><h1>This link is incomplete</h1><p>Ask the host for the full share link, including its private fragment.</p></div>}</main>;
 }

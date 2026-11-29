@@ -34,4 +34,5 @@ export function normalizePoint(clientX: number, clientY: number, rect: {left: nu
 export function parseCredentialMessage(text: string): string | null;
 export function createWheelAccumulator(): WheelAccumulator;
 export function createInputState(): InputState;
-export function classifyClose(code: number, opened: boolean, control: boolean): {reconnectViewOnly: boolean; message: string};
+export function viewerWaitMs(receivedAt: number | undefined, now: number | undefined): number;
+export function classifyClose(code: number, opened: boolean, control: boolean): {reconnectViewOnly: boolean; retry: boolean; message: string};

@@ -1,0 +1,16 @@
+# Named Cloudflare Tunnel: streaming.jacxilabs.com -> local gateway (127.0.0.1:8090).
+# 1. cloudflared tunnel create tandivue-streaming
+# 2. Copy this file to %USERPROFILE%\.cloudflared\config.yml (or pass -ConfigPath)
+# 3. Set tunnel: and credentials-file: to the IDs/paths from step 1
+# 4. cloudflared tunnel route dns tandivue-streaming streaming.jacxilabs.com
+# 5. Run scripts/cloudflared-streaming.ps1
+
+tunnel: REPLACE_WITH_TUNNEL_UUID
+credentials-file: C:\Users\REPLACE\.cloudflared\REPLACE_WITH_TUNNEL_UUID.json
+
+ingress:
+  - hostname: streaming.jacxilabs.com
+    service: http://127.0.0.1:8090
+    originRequest:
+      noTLSVerify: true
+  - service: http_status:404

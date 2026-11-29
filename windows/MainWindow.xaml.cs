@@ -3,8 +3,10 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.UI.Composition.SystemBackdrops;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using QRCoder;
 using Windows.ApplicationModel.DataTransfer;
@@ -25,19 +27,25 @@ public sealed partial class MainWindow : Window
     Task<string>? bridgeOutput, bridgeError;
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating;
-    string share = "", activeEndpoint = "http://localhost:8090";
+    string share = "", activeEndpoint = "https://streaming.jacxilabs.com", dashboardPairing = "";
     int guestCount;
 
     public MainWindow()
     {
         InitializeComponent();
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(660, 960));
+        TrySetMicaBackdrop();
+        ExtendsContentIntoTitleBar = true;
+        SetTitleBar(AppTitleBar);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(560, 820));
         var saved = HostStartup.LoadSettings(settingsPath, new(WebOrigin.Text, PublicEndpoint.Text, AppContext.BaseDirectory));
         WebOrigin.Text = Environment.GetEnvironmentVariable("TANDIVUE_WEB_ORIGIN") ?? saved.WebOrigin;
         PublicEndpoint.Text = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_URL") ?? saved.PublicEndpoint;
         ProjectPath.Text = Environment.GetEnvironmentVariable("TANDIVUE_ROOT") ?? Environment.GetEnvironmentVariable("SCREENSHARE_ROOT") ?? saved.ProjectPath;
         Control.IsEnabled = false;
         Pause.IsEnabled = false;
+        EndSession.IsEnabled = false;
+        CopyLink.IsEnabled = false;
+        OpenViewer.IsEnabled = false;
         HostKey.Text = key;
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
         tray = new() { Icon = System.Drawing.SystemIcons.Application, Text = "Tandivue", Visible = true };
@@ -55,6 +63,39 @@ public sealed partial class MainWindow : Window
             args.Cancel = true;
             await ShutdownAndClose();
         };
+        UpdateDashboardPairingUi();
+    }
+
+    bool UsesCloudGateway(string? endpoint = null)
+    {
+        try
+        {
+            var value = endpoint ?? PublicEndpoint.Text;
+            return !HostStartup.IsLoopback(new Uri(HostStartup.Origin(value, "Public gateway URL")).Host);
+        }
+        catch (InvalidOperationException) { return false; }
+    }
+
+    void UpdateDashboardPairingUi(string? code = null)
+    {
+        if (!UsesCloudGateway())
+        {
+            PairingCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            PairingLocalHint.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            return;
+        }
+        PairingLocalHint.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+        PairingCard.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+        PairingHint.Text = dashboardPairing.Length > 0 || code != null
+            ? "Code is active while sharing. Reconnect on the web dashboard with Connect with code."
+            : "The code appears as soon as you click Start sharing (before the engine finishes setup).";
+        PairingCode.Text = code ?? (dashboardPairing.Length > 0 ? dashboardPairing : "");
+    }
+
+    void TrySetMicaBackdrop()
+    {
+        if (MicaController.IsSupported())
+            SystemBackdrop = new MicaBackdrop();
     }
 
     async Task ShutdownAndClose()
@@ -88,10 +129,13 @@ public sealed partial class MainWindow : Window
         return new InvalidOperationException(HostStartup.Failure(output, error, "The session gateway exited unexpectedly. Start sharing again to create a new session."));
     }
 
+    string GatewayHttp => activeEndpoint.TrimEnd('/');
+    bool RemoteGateway => !HostStartup.IsLoopback(new Uri(activeEndpoint).Host);
+
     async Task WaitForGateway(CancellationToken cancellation)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        deadline.CancelAfter(TimeSpan.FromSeconds(RemoteGateway ? 45 : 15));
         try
         {
             while (true)
@@ -100,10 +144,17 @@ public sealed partial class MainWindow : Window
                 if (bridge == null || bridge.HasExited) throw await GatewayFailure();
                 try
                 {
-                    using var response = await http.GetAsync("http://127.0.0.1:8090/host", deadline.Token);
+                    using var response = await http.GetAsync($"{GatewayHttp}/host", deadline.Token);
                     var text = await response.Content.ReadAsStringAsync(deadline.Token);
                     if (!response.IsSuccessStatusCode)
+                    {
+                        if (RemoteGateway && (response.StatusCode is System.Net.HttpStatusCode.Forbidden or System.Net.HttpStatusCode.ServiceUnavailable))
+                        {
+                            await Task.Delay(400, deadline.Token);
+                            continue;
+                        }
                         throw new InvalidOperationException(HostStartup.Failure(text, "", "The session gateway rejected this host. Check for another running Tandivue instance."));
+                    }
                     return;
                 }
                 catch (HttpRequestException) { await Task.Delay(200, deadline.Token); }
@@ -136,11 +187,23 @@ public sealed partial class MainWindow : Window
             if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectPath.Text, "node_modules", "screen-relay", "dist", "cli", "relay.mjs")))
                 throw new InvalidOperationException("The desktop engine dependency is missing. Run npm ci in the Tandivue project folder or use a prepared portable build.");
             var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text);
+            HostStartup.RequireSeparateGateway(settings.WebOrigin, settings.PublicEndpoint);
+            var remoteGateway = !HostStartup.IsLoopback(new Uri(settings.PublicEndpoint).Host);
             HostStartup.RequireFreePort(8080);
-            HostStartup.RequireFreePort(8090);
+            if (!remoteGateway) HostStartup.RequireFreePort(8090);
             HostStartup.SaveSettings(settingsPath, settings);
             WebOrigin.Text = settings.WebOrigin;
             PublicEndpoint.Text = settings.PublicEndpoint;
+            activeEndpoint = settings.PublicEndpoint;
+            if (remoteGateway)
+            {
+                dashboardPairing = HostStartup.CreatePairingCode();
+                UpdateDashboardPairingUi(dashboardPairing);
+            }
+            else
+            {
+                UpdateDashboardPairingUi();
+            }
             Status.Severity = InfoBarSeverity.Informational;
             Status.Title = "Starting desktop engine...";
             Status.Message = "First-time setup may take several minutes.";
@@ -149,15 +212,17 @@ public sealed partial class MainWindow : Window
             var state = await RunRelay(startup.Token, "status", "--name", relayName, "--show-token");
             var engine = HostStartup.Engine(state, relayName);
             startup.Token.ThrowIfCancellationRequested();
-            Status.Title = "Connecting session gateway...";
+            Status.Title = remoteGateway ? "Connecting to cloud gateway..." : "Connecting session gateway...";
             var info = new ProcessStartInfo(NodePath) { WorkingDirectory = ProjectPath.Text, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
-            info.ArgumentList.Add(System.IO.Path.Combine(ProjectPath.Text, "bridge", "server.mjs"));
+            info.ArgumentList.Add(System.IO.Path.Combine(ProjectPath.Text, "bridge", remoteGateway ? "host-agent.mjs" : "server.mjs"));
             info.Environment["HOST_TOKEN"] = key;
             info.Environment["WEB_ORIGIN"] = settings.WebOrigin;
             info.Environment["PUBLIC_BRIDGE_URL"] = settings.PublicEndpoint;
-            activeEndpoint = settings.PublicEndpoint;
+            info.Environment["GATEWAY_URL"] = settings.PublicEndpoint;
             info.Environment["ENGINE_URL"] = engine.Url;
             info.Environment["ENGINE_TOKEN"] = engine.Token;
+            if (remoteGateway)
+                info.Environment["PAIRING_CODE"] = dashboardPairing;
             bridge = Process.Start(info) ?? throw new Exception("Cannot start the session gateway.");
             bridgeOutput = HostStartup.ReadTail(bridge.StandardOutput);
             bridgeError = HostStartup.ReadTail(bridge.StandardError);
@@ -179,7 +244,7 @@ public sealed partial class MainWindow : Window
         updating = true;
         try
         {
-            using var response = await http.PostAsJsonAsync("http://127.0.0.1:8090/host", new { action, control }, cancellation);
+            using var response = await http.PostAsJsonAsync($"{GatewayHttp}/host", new { action, control }, cancellation);
             var text = await response.Content.ReadAsStringAsync(cancellation);
             if (!response.IsSuccessStatusCode) throw new InvalidOperationException(HostStartup.Failure(text, "", "The gateway could not complete this command."));
             using var document = JsonDocument.Parse(text);
@@ -197,7 +262,7 @@ public sealed partial class MainWindow : Window
         try
         {
             if (bridge == null || bridge.HasExited) throw await GatewayFailure();
-            await Apply(await http.GetFromJsonAsync<JsonElement>("http://127.0.0.1:8090/host"));
+            await Apply(await http.GetFromJsonAsync<JsonElement>($"{GatewayHttp}/host"));
         }
         catch (Exception ex) { failure = ex; }
         finally { updating = false; commands.Release(); }
@@ -213,6 +278,7 @@ public sealed partial class MainWindow : Window
         if (session.GetProperty("id").ValueKind == JsonValueKind.Null)
         {
             share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
+            CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; EndSession.IsEnabled = false;
             Guests.ItemsSource = new[] { "No active session" };
             Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
             Status.Severity = InfoBarSeverity.Informational;
@@ -220,6 +286,8 @@ public sealed partial class MainWindow : Window
             return;
         }
         var newShare = session.GetProperty("link").GetString()!;
+        if (UsesCloudGateway() && dashboardPairing.Length > 0)
+            UpdateDashboardPairingUi(dashboardPairing);
         if (newShare != share)
         {
             share = newShare; Link.Text = share;
@@ -231,7 +299,8 @@ public sealed partial class MainWindow : Window
             stream.Seek(0);
             var image = new BitmapImage(); await image.SetSourceAsync(stream); Qr.Source = image;
         }
-        Control.IsEnabled = true; Pause.IsEnabled = true;
+        Control.IsEnabled = true; Pause.IsEnabled = true; EndSession.IsEnabled = true;
+        CopyLink.IsEnabled = true; OpenViewer.IsEnabled = true;
         Control.IsOn = session.GetProperty("control").GetBoolean();
         bool paused = session.GetProperty("paused").GetBoolean();
         Pause.Content = paused ? "Resume sharing" : "Pause sharing";
@@ -279,9 +348,12 @@ public sealed partial class MainWindow : Window
         share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
         var wasUpdating = updating;
         updating = true;
-        Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
+        Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; EndSession.IsEnabled = false;
+        CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; Pause.Content = "Pause sharing";
         updating = wasUpdating;
         Guests.ItemsSource = new[] { "No active session" };
+        dashboardPairing = "";
+        UpdateDashboardPairingUi();
         Status.Severity = InfoBarSeverity.Informational;
         Status.Title = "Not sharing"; Status.Message = "Your session has ended.";
         if (failure != null) ShowError(failure);
@@ -296,6 +368,19 @@ public sealed partial class MainWindow : Window
     async Task EndSharing() { startup?.Cancel(); if (starting != null) await starting; await Stop(); }
     void ShowError(Exception ex) { Status.Severity = InfoBarSeverity.Error; Status.Title = "Connection needs attention"; Status.Message = ex.Message; }
     void Copy_Click(object sender, RoutedEventArgs e) { if (share.Length == 0) return; var data = new DataPackage(); data.SetText(share); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }
+    void CopyPairing_Click(object sender, RoutedEventArgs e)
+    {
+        if (dashboardPairing.Length == 0) return;
+        var data = new DataPackage();
+        data.SetText(dashboardPairing);
+        Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data);
+    }
+    void OpenDashboard_Click(object sender, RoutedEventArgs e)
+    {
+        if (dashboardPairing.Length == 0) return;
+        var url = $"{WebOrigin.Text.TrimEnd('/')}/?pair={Uri.EscapeDataString(dashboardPairing)}";
+        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+    }
     void Open_Click(object sender, RoutedEventArgs e) { if (share.Length > 0) Process.Start(new ProcessStartInfo(share) { UseShellExecute = true }); }
     async void Control_Toggled(object sender, RoutedEventArgs e)
     {

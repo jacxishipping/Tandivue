@@ -24,7 +24,7 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-The named portless command opens `https://tandivue.localhost`. Portless may need to trust its local certificate authority. For an initial plain-loopback smoke test use `npm --prefix web run dev:direct`, which serves `http://localhost:3000`. The native app defaults its Web application origin to `https://tandivue.vercel.app` (override with `TANDIVUE_WEB_ORIGIN=http://localhost:3000` or in Connection settings for local web development, or `https://tandivue.localhost` for portless) and sets `Access-Control-Allow-Private-Network: true` for verified origins so the deployed HTTPS dashboard can connect to a local loopback gateway or HTTPS tunnel. The gateway accepts plain HTTP only for loopback or localhost origins; remote web, gateway, and engine endpoints must use HTTPS.
+The named portless command opens `https://tandivue.localhost`. Portless may need to trust its local certificate authority. For an initial plain-loopback smoke test use `npm --prefix web run dev:direct`, which serves `http://localhost:3000`. The native app defaults its Web application origin to `https://tandivue.jacxilabs.com` (override with `TANDIVUE_WEB_ORIGIN=http://localhost:3000` or in Connection settings for local web development, or `https://tandivue.localhost` for portless) and sets `Access-Control-Allow-Private-Network: true` for verified origins so the deployed HTTPS dashboard can connect to a local loopback gateway or HTTPS tunnel. The gateway accepts plain HTTP only for loopback or localhost origins; remote web, gateway, and engine endpoints must use HTTPS.
 
 Upstream portless reference: [named commands and aliases](https://github.com/vercel-labs/portless). `portless alias relay 8090` can provide a local HTTPS gateway alias; configure `https://relay.localhost` in the app. Localhost names are local to the viewing device and cannot serve internet guests.
 
@@ -77,11 +77,20 @@ Select Start sharing or Connection settings. Copy the gateway URL and host key f
 
 The Windows app validates origins and checks ports before starting the engine. It reads the named engine's authenticated status, requires a successful capabilities check, and passes its token privately to the gateway. Gateway process errors are captured rather than replaced with a generic port/dependency message. No engine or host token is saved in connection settings.
 
-Validated settings are saved when starting in `%LOCALAPPDATA%/Tandivue/connection.json`. These optional environment variables override saved settings: `TANDIVUE_ROOT` (project/portable directory), `TANDIVUE_WEB_ORIGIN` (for this deployment: `https://tandivue.vercel.app`), and `TANDIVUE_GATEWAY_URL` (your HTTPS gateway/tunnel origin). `TANDIVUE_CONFIG_HOME` selects an alternate settings folder. Restart the app after changing its environment. A localhost gateway creates a same-computer-only link; remote guests still require a separately configured HTTPS tunnel. The app does not provision one automatically.
+Validated settings are saved when starting in `%LOCALAPPDATA%/Tandivue/connection.json`. These optional environment variables override saved settings: `TANDIVUE_ROOT` (project/portable directory), `TANDIVUE_WEB_ORIGIN` (for this deployment: `https://tandivue.jacxilabs.com`), and `TANDIVUE_GATEWAY_URL` (`https://streaming.jacxilabs.com` when the Cloudflare tunnel is running). `TANDIVUE_CONFIG_HOME` selects an alternate settings folder. Restart the app after changing its environment. A localhost gateway creates a same-computer-only link; remote guests still require a separately configured HTTPS tunnel. The app does not provision one automatically.
 
 If startup reports **Windows Desktop Duplication is unavailable**, no share session is created. Unlock Windows and launch the host from your signed-in desktop; if the error persists, check the display adapter/driver and test a supported desktop session. Updating this app cannot guarantee that the current virtual/remote display exposes working capture. Do not disable engine authentication or expose port 8080 to work around startup failures.
 
 On the web dashboard, enter the complete current host key and choose **Connect host**. Typing or changing settings no longer starts background requests. Only a successfully connected host is polled; changing credentials cancels pending requests and clears the old session. Commands do not overlap, stale responses cannot restore an old link, and missing/HTML/timed-out gateway responses have recovery messages. Host keys remain in memory in the current tab only.
+
+## jacxilabs.com production layout
+
+| Host | Role | Points to |
+|------|------|-----------|
+| `tandivue.jacxilabs.com` | Next.js dashboard + viewer pages | EC2 (A record → instance public IP) |
+| `streaming.jacxilabs.com` | HTTPS/WSS gateway | Cloudflare Tunnel on the Windows PC → `http://127.0.0.1:8090` |
+
+The **edge gateway** runs on the VPS (`GATEWAY_ROLE=edge`, systemd `tandivue-gateway`). The Windows app generates a **host key** each launch and opens `bridge/host-agent.mjs`, which registers that key over `wss://streaming.jacxilabs.com/_agent`. No Cloudflare tunnel on the PC is required for the default layout. Connection settings: web origin `https://tandivue.jacxilabs.com`, gateway `https://streaming.jacxilabs.com` (must differ). Use **Dashboard pairing** (`XXXX-XXXX` or **Open dashboard**) so the web app exchanges the code for the host key via `POST /pair`. Manual host key entry remains under Advanced on the dashboard.
 
 ## Remote guests and Vercel
 

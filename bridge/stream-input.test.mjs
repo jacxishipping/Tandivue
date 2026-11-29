@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {encodeInput,HID_KEYS} from 'screen-relay/protocol';
-import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage} from '../web/lib/stream-input.mjs';
+import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../web/lib/stream-input.mjs';
 
 test('mouseButton maps only primary, middle, and secondary buttons',()=>{
  assert.equal(mouseButton(0),1);
@@ -65,9 +65,22 @@ test('input state tracks buttons, modifiers, ignores repeats, and encodes valid 
 
 test('classifyClose distinguishes pause and end from control revocation',()=>{
  assert.equal(classifyClose(4002,true,true).reconnectViewOnly,false);
+ assert.equal(classifyClose(4002,true,true).retry,false);
  assert.equal(classifyClose(4004,true,true).reconnectViewOnly,false);
+ assert.equal(classifyClose(4004,true,false).retry,false);
  assert.equal(classifyClose(4005,true,true).reconnectViewOnly,true);
  assert.equal(classifyClose(4001,true,true).reconnectViewOnly,true);
  assert.equal(classifyClose(1006,false,true).reconnectViewOnly,true);
  assert.equal(classifyClose(4005,true,false).reconnectViewOnly,false);
+ assert.equal(classifyClose(4005,true,false).retry,false);
+ assert.equal(classifyClose(1006,true,false).retry,true);
+ assert.equal(classifyClose(1013,true,false).retry,true);
+});
+
+test('viewer wait is the time a frame spent before it was acknowledged',()=>{
+ assert.equal(viewerWaitMs(1000,1000),0);
+ assert.equal(viewerWaitMs(1000,1125),125);
+ assert.equal(viewerWaitMs(1000,1000-5),0);
+ assert.equal(viewerWaitMs(0,120000),60000);
+ assert.equal(viewerWaitMs(undefined,10),0);
 });

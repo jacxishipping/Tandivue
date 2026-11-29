@@ -1,2 +1,2 @@
 export type HostSession={id:string|null;link?:string;paused?:boolean;control?:boolean;expires?:number;viewers:{id:string;name:string;controlling:boolean}[]};
-export function createHostClient(options?:{fetch?:typeof fetch;timeout?:number}):{connect(endpoint:string,secret:string):Promise<HostSession>;request(action?:string,control?:boolean,options?:{background?:boolean}):Promise<HostSession|null>;cancel():void};
+export function createHostClient(options?:{fetch?:typeof fetch;timeout?:number}):{connect(endpoint:string,secret:string):Promise<HostSession>;pair(bridgeEndpoint:string,code:string):Promise<HostSession>;request(action?:string,control?:boolean,options?:{background?:boolean}):Promise<HostSession|null>;cancel():void};

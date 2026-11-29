@@ -21,6 +21,9 @@ foreach (var origin in new[] { "http://localhost:8090", "http://127.0.0.1:8090",
     Check(HostStartup.Origin(origin + "/", "Test") == origin, "valid origin " + origin);
 foreach (var origin in new[] { "invalid", "http://remote.example", "https://user:password@example.com", "https://example.com/path", "https://example.com?query=1", "https://example.com/#secret", "file:///tmp" })
     Reject(() => HostStartup.Origin(origin, "Test"), "reject origin " + origin);
+Reject(() => HostStartup.RequireSeparateGateway("https://tandivue.vercel.app", "https://tandivue.vercel.app"), "reject gateway matching the website");
+HostStartup.RequireSeparateGateway("https://tandivue.vercel.app", "https://tunnel.example");
+Check(true, "accept distinct gateway");
 var token = new string('a', 64);
 string Session(object session) => JsonSerializer.Serialize(new { session });
 var valid = new { name = "test", running = true, state = "ready", localUrl = "http://127.0.0.1:8080", token, capabilities = new { backend = "windows" } };

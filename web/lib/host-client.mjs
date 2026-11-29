@@ -1,4 +1,5 @@
 import {configuredOrigin} from '../../bridge/origin.mjs';
+import {normalizePairingCode} from './pairing.mjs';
 
 export function createHostClient({fetch:send=globalThis.fetch,timeout=10000}={}){
  let credentials=null,generation=0,active=null;
@@ -44,5 +45,23 @@ export function createHostClient({fetch:send=globalThis.fetch,timeout=10000}={})
   credentials={endpoint,secret};
   return request();
  }
- return {connect,request,cancel};
+ async function pair(bridgeEndpoint,code){
+  cancel();
+  const endpoint=configuredOrigin(bridgeEndpoint.trim());
+  const normalized=normalizePairingCode(code);
+  if(normalized.length!==8)throw Error('Enter the 8-character pairing code from the Windows app.');
+  const response=await send(new URL('/pair',endpoint),{
+   method:'POST',cache:'no-store',redirect:'error',
+   headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({code:normalized})
+  });
+  let data;
+  try{data=await response.json();}catch{throw Error('The gateway did not return JSON. Check the gateway URL.');}
+  if(!response.ok)throw Object.assign(Error(typeof data?.error==='string'?data.error:'Pairing failed.'),{status:response.status});
+  if(typeof data?.hostKey!=='string'||data.hostKey.length<32)throw Error('The gateway returned an invalid pairing response.');
+  const bridge=configuredOrigin(typeof data.endpoint==='string'?data.endpoint:endpoint,'Gateway URL');
+  credentials={endpoint:bridge,secret:data.hostKey.trim()};
+  return request();
+ }
+ return {connect,pair,request,cancel};
 }

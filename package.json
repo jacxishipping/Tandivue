@@ -5,6 +5,7 @@
     "dev": "npm --prefix web run dev",
     "build": "npm --prefix web run build",
     "bridge": "node bridge/server.mjs",
+    "agent": "node bridge/host-agent.mjs",
     "test": "node --test bridge/*.test.mjs"
   },
   "dependencies": {

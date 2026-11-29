@@ -47,7 +47,7 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'package-lock.json') -Destination $destination -Force
     $bridgeDest = Join-Path $destination 'bridge'
     New-Item -ItemType Directory -Path $bridgeDest -Force | Out-Null
-    foreach ($file in @('server.mjs', 'origin.mjs', 'policy.mjs')) {
+    foreach ($file in @('server.mjs', 'host-agent.mjs', 'agent-wire.mjs', 'pairing.mjs', 'origin.mjs', 'policy.mjs')) {
         Copy-Item -LiteralPath (Join-Path $repo "bridge/$file") -Destination $bridgeDest -Force
     }
     Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $destination -Force

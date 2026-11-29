@@ -101,12 +101,18 @@ export function createInputState(){
  };
 }
 
+export function viewerWaitMs(receivedAt,now){
+ if(typeof receivedAt!=='number'||typeof now!=='number')return 0;
+ const wait=now-receivedAt;
+ return Number.isFinite(wait)&&wait>0?Math.min(60000,wait):0;
+}
+
 export function classifyClose(code,opened,control){
- if(code===4002)return {reconnectViewOnly:false,message:'Sharing is paused by the host.'};
- if(code===4004)return {reconnectViewOnly:false,message:'This sharing session has ended or expired.'};
+ if(code===4002)return {reconnectViewOnly:false,retry:false,message:'Sharing is paused by the host.'};
+ if(code===4004)return {reconnectViewOnly:false,retry:false,message:'This sharing session has ended or expired.'};
  if(control&&(!opened||code===4001||code===4005)){
-  return {reconnectViewOnly:true,message:'Control is unavailable or was revoked. Reconnecting in view-only mode.'};
+  return {reconnectViewOnly:true,retry:false,message:'Control is unavailable or was revoked. Reconnecting in view-only mode.'};
  }
- if(code===4005)return {reconnectViewOnly:false,message:'Host permissions changed. Reconnect to continue viewing.'};
- return {reconnectViewOnly:false,message:'Connection closed. Sharing may be paused or expired.'};
+ if(code===4005)return {reconnectViewOnly:false,retry:false,message:'Host permissions changed. Reconnect to continue viewing.'};
+ return {reconnectViewOnly:false,retry:true,message:'Connection closed. Sharing may be paused or expired.'};
 }

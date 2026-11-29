@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! swapon --show | grep -q /swapfile; then
+  sudo fallocate -l 2G /swapfile 2>/dev/null || sudo dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none
+  sudo chmod 600 /swapfile
+  sudo mkswap /swapfile
+  sudo swapon /swapfile
+  grep -q '^/swapfile' /etc/fstab || echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+fi
+
+export DEBIAN_FRONTEND=noninteractive
+sudo apt-get update -y
+sudo apt-get install -y nginx ca-certificates curl
+
+if ! command -v node >/dev/null 2>&1 || [ "$(node -p "process.versions.node.split('.')[0]")" -lt 22 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+  sudo apt-get install -y nodejs
+fi
+
+node -v
+npm -v
+
+sudo rm -rf /opt/tandivue
+sudo mkdir -p /opt/tandivue
+sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue
+sudo chown -R ubuntu:ubuntu /opt/tandivue
+
+cd /opt/tandivue
+npm ci
+npm --prefix web ci
+NODE_OPTIONS=--max-old-space-size=768 npm --prefix web run build
+
+sudo tee /etc/systemd/system/tandivue-web.service >/dev/null <<'UNIT'
+[Unit]
+Description=Tandivue Next.js web
+After=network.target
+
+[Service]
+Type=simple
+User=ubuntu
+WorkingDirectory=/opt/tandivue/web
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npx next start -p 3000 -H 127.0.0.1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+
+WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
+CERTBOT_EMAIL="${CERTBOT_EMAIL:-}"
+
+sudo tee /etc/nginx/sites-available/tandivue >/dev/null <<NGINX
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${WEB_DOMAIN};
+
+    location / {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+}
+NGINX
+
+sudo apt-get install -y certbot python3-certbot-nginx
+
+sudo ln -sf /etc/nginx/sites-available/tandivue /etc/nginx/sites-enabled/tandivue
+sudo rm -f /etc/nginx/sites-enabled/default
+sudo nginx -t
+sudo systemctl daemon-reload
+sudo systemctl enable tandivue-web
+sudo systemctl restart tandivue-web nginx
+sleep 3
+if [ -n "$CERTBOT_EMAIL" ] && getent hosts "$WEB_DOMAIN" | grep -q .; then
+  sudo certbot --nginx -d "$WEB_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
+fi
+curl -s -o /dev/null -w "local_http=%{http_code}\n" -H "Host: ${WEB_DOMAIN}" http://127.0.0.1/
+systemctl is-active tandivue-web nginx
+
+WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
+STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+bash /opt/tandivue/scripts/configure-ec2-gateway.sh

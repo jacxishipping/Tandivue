@@ -208,3 +208,21 @@ test('gateway immediately enforces hard expiry, idle timeout, and distinct close
  assert.equal(closedCodes.at(-1),4004);
  assert.equal((await call()).data.id,null);
 });
+
+test('gateway rejects a public URL that matches the web origin',async()=>{
+ await assert.rejects(()=>createGateway({HOST_TOKEN:key,WEB_ORIGIN:'https://tandivue.vercel.app',PUBLIC_BRIDGE_URL:'https://tandivue.vercel.app'}),/tunnel to this PC/);
+});
+
+test('engine close code is forwarded to the viewer',async t=>{
+ const upstreams=[];let accepted;const codes=[];
+ class Peer extends EventEmitter {readyState=1;bufferedAmount=0;sent=[];send(v){this.sent.push(v);}close(code){if(this.readyState!==3){this.readyState=3;if(code)codes.push(code);this.emit('close',code);}}}
+ class Upstream extends Peer {constructor(){super();upstreams.push(this);}}
+ class WSS extends FakeWSS {handleUpgrade(req,socket,head,cb){accepted=new Peer();cb(accepted);}}
+ const {call,gateway}=await setup(t,async()=>({}),{WebSocketServer:WSS,WebSocket:Upstream});
+ const session=(await call({action:'start'})).data;
+ const token=new URLSearchParams(new URL(session.link).hash.slice(1)).get('token');
+ gateway.server.emit('upgrade',{url:`/s/${session.id}`,headers:{origin:'http://localhost:3000','sec-websocket-protocol':`nsl1, bearer.${token}`}},{write(){},destroy(){}},Buffer.alloc(0));
+ upstreams[0].emit('close',4001);
+ assert.deepEqual(codes,[4001]);
+ assert.equal(accepted.readyState,3);
+});

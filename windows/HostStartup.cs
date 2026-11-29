@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -21,6 +22,12 @@ internal static class HostStartup
         if (uri.Scheme == "http" && !IsLoopback(uri.Host))
             throw new InvalidOperationException($"{name} must use HTTPS outside localhost.");
         return uri.GetLeftPart(UriPartial.Authority).TrimEnd('/');
+    }
+
+    public static void RequireSeparateGateway(string webOrigin, string gateway)
+    {
+        if (string.Equals(webOrigin, gateway, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("Public gateway URL must be the tunnel to this PC, not the web application address. The website serves the page only.");
     }
 
     public static bool IsLoopback(string host)
@@ -101,6 +108,18 @@ internal static class HostStartup
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }
         return defaults;
+    }
+
+    public static string CreatePairingCode()
+    {
+        const string charset = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        Span<byte> bytes = stackalloc byte[8];
+        RandomNumberGenerator.Fill(bytes);
+        var chars = new char[9];
+        for (var i = 0; i < 4; i++) chars[i] = charset[bytes[i] % charset.Length];
+        chars[4] = '-';
+        for (var i = 4; i < 8; i++) chars[i + 1] = charset[bytes[i] % charset.Length];
+        return new string(chars);
     }
 
     public static void SaveSettings(string path, ConnectionSettings settings)
