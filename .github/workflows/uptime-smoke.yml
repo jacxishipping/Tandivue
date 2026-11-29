@@ -14,7 +14,7 @@ jobs:
       STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN }}
       METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: External health checks
         run: |
           export WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
