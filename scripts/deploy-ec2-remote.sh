@@ -10,8 +10,12 @@ if ! swapon --show | grep -q /swapfile; then
 fi
 
 export DEBIAN_FRONTEND=noninteractive
-sudo apt-get update -y
-sudo apt-get install -y nginx ca-certificates curl
+if ! sudo apt-get update -y; then
+  echo "apt-get update failed; continuing if nginx, curl, and Node.js are already installed." >&2
+fi
+if ! command -v nginx >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
+  sudo apt-get install -y nginx ca-certificates curl
+fi
 
 if ! command -v node >/dev/null 2>&1 || [ "$(node -p "process.versions.node.split('.')[0]")" -lt 22 ]; then
   curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
@@ -83,7 +87,9 @@ server {
 }
 NGINX
 
-sudo apt-get install -y certbot python3-certbot-nginx
+if ! command -v certbot >/dev/null 2>&1; then
+  sudo apt-get install -y certbot python3-certbot-nginx || echo "certbot install skipped (apt unavailable)." >&2
+fi
 
 sudo ln -sf /etc/nginx/sites-available/tandivue /etc/nginx/sites-enabled/tandivue
 sudo rm -f /etc/nginx/sites-enabled/default
