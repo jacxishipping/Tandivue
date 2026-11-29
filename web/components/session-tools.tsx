@@ -2,6 +2,7 @@
 
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent,PointerEvent as ReactPointerEvent} from 'react';
+import {randomParticipantName,readParticipantName,sanitizeParticipantName,writeParticipantName} from '../lib/participant.mjs';
 import styles from './session-tools.module.css';
 
 type Point=[number,number];
@@ -68,7 +69,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
  },[endpoint,token]);
 
  useEffect(()=>{
-  setParticipant(`Participant ${Math.random().toString(36).slice(2,6).toUpperCase()}`);
+  setParticipant(readParticipantName(window.sessionStorage, randomParticipantName()));
  },[]);
 
  async function post(data:Record<string,unknown>){
@@ -88,7 +89,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
   if(!text||sending)return;
   setSending(true);
   try{
-   await post({type:'message',name:participant,text});
+   await post({type:'message',name:sanitizeParticipantName(participant)||'Participant',text});
    setDraft('');
    await refresh();
   }catch(cause){if(mounted.current)setError((cause as Error).message);}
@@ -166,7 +167,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
   </div>}
   {error&&!chatOpen&&<div className={styles.notice} role="alert">{error}</div>}
   {chatOpen&&<aside className={styles.chat} aria-label="In-call chat">
-   <div className={styles.chatHead}><strong>In-call chat</strong><button type="button" aria-label="Close chat" onClick={onChatClose}>Close</button></div>
+   <div className={styles.chatHead}><div><strong>In-call chat</strong><label className={styles.nameLine}>Name<input aria-label="Your name in this session" maxLength={40} value={participant} onChange={event=>{const next=event.currentTarget.value;setParticipant(next);writeParticipantName(window.sessionStorage,next);}}/></label></div><button type="button" aria-label="Close chat" onClick={onChatClose}>Close</button></div>
    <div className={styles.log} role="log" aria-live="polite">
     {messages.length?messages.map(message=><article className={styles.message} key={message.id}>
      <div><strong>{message.name}</strong><time dateTime={new Date(message.createdAt).toISOString()}>{new Date(message.createdAt).toLocaleTimeString([], {hour:'numeric',minute:'2-digit'})}</time></div>

@@ -3,17 +3,23 @@ import {configuredOrigin} from '../../bridge/origin.mjs';
 import {useEffect,useRef,useState} from 'react';
 import {parseMessage,encodeAck,HID_KEYS,h264Codec,type InputEvent} from 'screen-relay/protocol';
 import {classifyClose,createInputState,createWheelAccumulator,encodeStreamInput,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../lib/stream-input.mjs';
+import {createStreamMeter,formatStreamStats} from '../lib/stream-stats.mjs';
+import {viewerShortcut} from '../lib/viewer-shortcuts.mjs';
 import {SessionTools} from './session-tools';
 import sessionStyles from './session-tools.module.css';
 import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,ProgressTrack} from '@ui-sdk/react/progress';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
-type Props={endpoint:string;token:string;id:string;control?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void};
-export function Stream({endpoint,token,id,control=false,onControlState,onControlEnded}:Props){
+type ViewMode='fit'|'fill'|'actual';
+type StreamStats={width:number;height:number;fps:number;bitrate:number;quietMs:number|null};
+type Hotkey='fullscreen'|'exit-fullscreen'|'control';
+type Props={endpoint:string;token:string;id:string;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
+export function Stream({endpoint,token,id,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const recorder=useRef<MediaRecorder|null>(null),recordingStream=useRef<MediaStream|null>(null),recordingChunks=useRef<Blob[]>([]),recordingBytes=useRef(0),recordingLimitExceeded=useRef(false),recordingUrl=useRef<string|null>(null),recordingUnmounted=useRef(false);
  const generation=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
- const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[toaster]=useState(()=>createToaster());
- const retries=useRef(0);
+ const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[viewMode,setViewMode]=useState<ViewMode>('fit'),[pipActive,setPipActive]=useState(false),[statsLabel,setStatsLabel]=useState('Waiting for a decoded frame'),[toaster]=useState(()=>createToaster());
+ const retries=useRef(0),meter=useRef(createStreamMeter()),lastStatsPaint=useRef(0),onStatsRef=useRef(onStats),pipVideo=useRef<HTMLVideoElement|null>(null),onHotkeyRef=useRef(onHotkey);
+ onStatsRef.current=onStats;onHotkeyRef.current=onHotkey;
  useEffect(()=>{setChatOpen(false);setDrawing(false);},[endpoint,token,id]);
  useEffect(()=>{
   recordingUnmounted.current=false;
@@ -86,6 +92,26 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
   if(!recordingUrl.current)return;
   const link=document.createElement('a');link.href=recordingUrl.current;link.download=recordingName;link.click();
  }
+ async function togglePip(){
+  try{
+   if(document.pictureInPictureElement){await document.exitPictureInPicture();return;}
+   const surface=canvas.current;
+   if(!surface?.width||!surface.height){toaster.error('Wait for the desktop stream before opening picture-in-picture.');return;}
+   if(!document.pictureInPictureEnabled||typeof surface.captureStream!=='function'){toaster.error('Picture-in-picture is unavailable in this browser.');return;}
+   let video=pipVideo.current;
+   if(!video){
+    video=document.createElement('video');
+    video.muted=true;
+    video.playsInline=true;
+    pipVideo.current=video;
+    video.addEventListener('enterpictureinpicture',()=>setPipActive(true));
+    video.addEventListener('leavepictureinpicture',()=>setPipActive(false));
+   }
+   if(!video.srcObject)video.srcObject=surface.captureStream();
+   await video.play();
+   await video.requestPictureInPicture();
+  }catch(error){toaster.error((error as Error).message||'Picture-in-picture could not start.');}
+ }
  function inputReady(){return !!(control&&generation.current&&socket.current?.readyState===WebSocket.OPEN);}
  function sendInput(event:InputEvent|null){
   if(!event||!inputReady())return;
@@ -94,10 +120,11 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
  useEffect(()=>{
   generation.current=0;credential.current='';
   inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
+  meter.current=createStreamMeter();lastStatsPaint.current=0;setStatsLabel('Waiting for a decoded frame');
   setStatus('Connecting to desktop...');
   if(!('VideoDecoder' in window)){setStatus('H.264 decoding is unavailable. Open this link in current Chrome or Edge.');return;}
   let disposed=false,configured=0,failed=false,opened=false,reconnectTimer=0;
-  const pending=new Map<number,{generation:number;sequence:number;receivedAt:number}>();
+  const pending=new Map<number,{generation:number;sequence:number;receivedAt:number;bytes:number}>();
   let safeEndpoint;try{safeEndpoint=configuredOrigin(endpoint);}catch(error){setStatus((error as Error).message);return;}
   const url=new URL(`/s/${id}`,safeEndpoint);url.protocol=url.protocol==='https:'?'wss:':'ws:';
   if(control)url.searchParams.set('control','1');
@@ -107,7 +134,7 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
   const fail=(message:string)=>{failed=true;setStatus(message);ws.close();};
   const decoder=new VideoDecoder({
    output:frame=>{
-    try{if(disposed)return;const c=canvas.current;if(c){if(c.width!==frame.displayWidth)c.width=frame.displayWidth;if(c.height!==frame.displayHeight)c.height=frame.displayHeight;c.getContext('2d')?.drawImage(frame,0,0);}const receipt=pending.get(frame.timestamp);if(receipt){ack(receipt.generation,receipt.sequence,receipt.receivedAt);pending.delete(frame.timestamp);}retries.current=0;setStatus('');}
+    try{if(disposed)return;const c=canvas.current;if(c){if(c.width!==frame.displayWidth)c.width=frame.displayWidth;if(c.height!==frame.displayHeight)c.height=frame.displayHeight;c.getContext('2d')?.drawImage(frame,0,0);}const receipt=pending.get(frame.timestamp);const decodedAt=performance.now();meter.current.noteFrame({bytes:receipt?.bytes??0,width:frame.displayWidth,height:frame.displayHeight,now:decodedAt});if(decodedAt-lastStatsPaint.current>=500){lastStatsPaint.current=decodedAt;const snap=meter.current.snapshot(decodedAt);setStatsLabel(formatStreamStats(snap));onStatsRef.current?.(snap);}if(receipt){ack(receipt.generation,receipt.sequence,receipt.receivedAt);pending.delete(frame.timestamp);}retries.current=0;setStatus('');}
     finally{frame.close();}
    },error:()=>fail('Video decoding failed. Reconnect to try again.')
   });
@@ -131,7 +158,7 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
     if(decoder.decodeQueueSize>12){ack(m.generation,m.sequence,receivedAt);fail('This browser cannot decode the stream fast enough. Lower the host frame rate and reconnect.');return;}
     if(pending.size>64)ackPending();
     const previous=pending.get(m.timestamp);if(previous)ack(previous.generation,previous.sequence,previous.receivedAt);
-    pending.set(m.timestamp,{generation:m.generation,sequence:m.sequence,receivedAt});
+    pending.set(m.timestamp,{generation:m.generation,sequence:m.sequence,receivedAt,bytes:m.data.byteLength});
     decoder.decode(new EncodedVideoChunk({type:m.keyframe?'key':'delta',timestamp:m.timestamp,data:new Uint8Array(m.data)}));
    }catch{fail('Invalid stream data. Reconnect to try again.');}
   };
@@ -168,6 +195,26 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
   window.addEventListener('blur',release);document.addEventListener('visibilitychange',hidden);
   return()=>{disposed=true;window.clearTimeout(reconnectTimer);release();onControlState?.(false);target?.removeEventListener('wheel',onWheel);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);ws.close();if(decoder.state!=='closed')decoder.close();credential.current='';generation.current=0;};
  },[endpoint,token,id,control,retry,onControlState,onControlEnded]);
+ useEffect(()=>{
+  if(!hotkeys)return;
+  const onKey=(event:KeyboardEvent)=>{
+   if(event.repeat)return;
+   const target=event.target as HTMLElement|null;
+   const action=viewerShortcut({code:event.code,ctrlKey:event.ctrlKey,metaKey:event.metaKey,altKey:event.altKey,field:!!target&&(target.tagName==='INPUT'||target.tagName==='TEXTAREA'||target.isContentEditable),canvas:target?.tagName==='CANVAS',control});
+   if(!action)return;
+   event.preventDefault();
+   if(action==='fit'||action==='fill'||action==='actual'){setViewMode(action);return;}
+   if(action==='pip'){void togglePip();return;}
+   onHotkeyRef.current?.(action);
+  };
+  window.addEventListener('keydown',onKey);
+  return()=>window.removeEventListener('keydown',onKey);
+ },[hotkeys,control]);
+ useEffect(()=>()=>{
+  const video=pipVideo.current;
+  if(video&&document.pictureInPictureElement===video)void document.exitPictureInPicture().catch(()=>{});
+  if(video?.srcObject instanceof MediaStream)video.srcObject.getTracks().forEach(track=>track.stop());
+ },[]);
  useEffect(()=>()=>toaster.dismiss(),[toaster]);
  async function clipboard(read:boolean){
   try{
@@ -181,13 +228,19 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
    toaster.success(read?'Copied from the desktop':'Clipboard sent');
   }catch(e){toaster.error((e as Error).message);}
  }
- return <div className="stream-wrap">
+ const scaleTitle=hotkeys?'Fit (1), fill (2), actual pixels (3)':'Scale the shared screen';
+ return <div className={`stream-wrap${viewMode==='fill'?' is-fill':''}${viewMode==='actual'?' is-actual':''}`}>
   <div className={sessionStyles.stage}>
-   <canvas ref={canvas} tabIndex={0} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
+   <canvas ref={canvas} tabIndex={0} className={control&&!drawing?sessionStyles.controlTarget:undefined} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
    <SessionTools endpoint={endpoint} token={token} chatOpen={chatOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)}/>
   </div>
   {status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}
   <Toolbar className={sessionStyles.toolbar} aria-label="Session tools">
+   <ToolbarButton aria-pressed={viewMode==='fit'} title={scaleTitle} onClick={()=>setViewMode('fit')}>Fit</ToolbarButton>
+   <ToolbarButton aria-pressed={viewMode==='fill'} title={scaleTitle} onClick={()=>setViewMode('fill')}>Fill</ToolbarButton>
+   <ToolbarButton aria-pressed={viewMode==='actual'} title={scaleTitle} onClick={()=>setViewMode('actual')}>1:1</ToolbarButton>
+   <ToolbarButton aria-pressed={pipActive} title={hotkeys?'Picture-in-picture (P)':'Open picture-in-picture'} onClick={()=>void togglePip()}>{pipActive?'Exit picture-in-picture':'Picture-in-picture'}</ToolbarButton>
+   <span className={sessionStyles.stats} title="Measured from frames decoded in this browser">{statsLabel}</span>
    <ToolbarButton aria-pressed={chatOpen} onClick={()=>setChatOpen(value=>!value)}>Chat</ToolbarButton>
    <ToolbarButton aria-pressed={drawing} onClick={()=>setDrawing(value=>!value)}>Annotate</ToolbarButton>
    <ToolbarButton aria-pressed={recording} aria-label={recording?'Stop local screen recording':'Start local screen recording'} title="Records screen video in this browser only. Audio, chat, and annotations are not included." disabled={!recordingSupported||(!recording&&!!status)} onClick={toggleRecording}>{recording?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop recording</>:'Record screen'}</ToolbarButton>
