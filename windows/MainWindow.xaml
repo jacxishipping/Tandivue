@@ -28,182 +28,222 @@
             </StackPanel>
         </Grid>
         <ScrollViewer Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="20,8,28,28" MaxWidth="560" Spacing="20">
-                <StackPanel Spacing="6">
-                    <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Share your desktop" />
-                    <TextBlock
-                        Style="{StaticResource HintTextStyle}"
-                        Text="Guests join in their browser. You stay in control of pause, permissions, and end." />
+            <Grid
+                x:Name="ContentLayout"
+                Margin="28,16,28,28"
+                ColumnSpacing="24"
+                SizeChanged="ContentLayout_SizeChanged">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="320" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel x:Name="PrimaryColumn" Grid.Row="0" Grid.Column="0" Spacing="16">
+                    <StackPanel Spacing="6">
+                        <TextBlock Style="{StaticResource TitleTextBlockStyle}" Text="Share your desktop" />
+                        <TextBlock
+                            Style="{StaticResource HintTextStyle}"
+                            Text="Guests join in their browser. You stay in control of pause, permissions, and end." />
+                    </StackPanel>
+                    <InfoBar
+                        x:Name="Status"
+                        AutomationProperties.AutomationId="Status"
+                        IsClosable="False"
+                        IsOpen="True"
+                        Message="Start sharing to create a private link."
+                        Title="Ready to share" />
+                    <Button
+                        x:Name="Start"
+                        AutomationProperties.AutomationId="Start"
+                        Click="Start_Click"
+                        Content="Start sharing"
+                        Style="{StaticResource TandivuePrimaryButtonStyle}" />
+                    <Border Style="{StaticResource TandivueCardStyle}">
+                        <StackPanel Spacing="14">
+                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Session controls" />
+                            <ToggleSwitch
+                                x:Name="Control"
+                                AutomationProperties.AutomationId="Control"
+                                Header="Guest permissions"
+                                OffContent="View only"
+                                OnContent="Control allowed"
+                                Toggled="Control_Toggled" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="Pause"
+                                    AutomationProperties.AutomationId="Pause"
+                                    Click="Pause_Click"
+                                    Content="Pause sharing" />
+                                <Button
+                                    x:Name="EndSession"
+                                    AutomationProperties.AutomationId="EndSession"
+                                    Click="End_Click"
+                                    Content="End session"
+                                    Foreground="{StaticResource TandivueDangerBrush}" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource TandivueCardStyle}">
+                        <StackPanel Spacing="12">
+                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Connected guests" />
+                            <ItemsControl x:Name="Guests" AutomationProperties.AutomationId="Guests">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border
+                                            Margin="0,0,0,8"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="8"
+                                            Padding="12,10">
+                                            <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource TandivueCardStyle}">
+                        <Expander
+                            AutomationProperties.Name="Connection settings"
+                            Header="Connection settings"
+                            HorizontalAlignment="Stretch"
+                            HorizontalContentAlignment="Stretch">
+                            <StackPanel Spacing="14">
+                                <TextBlock
+                                    Style="{StaticResource HintTextStyle}"
+                                    Text="These values apply the next time you start sharing. The host key stays in memory on the web dashboard only." />
+                                <TextBox
+                                    x:Name="WebOrigin"
+                                    AutomationProperties.AutomationId="WebOrigin"
+                                    Header="Web application origin"
+                                    PlaceholderText="https://tandivue.jacxilabs.com"
+                                    Text="https://tandivue.jacxilabs.com" />
+                                <TextBlock Style="{StaticResource HintTextStyle}" Text="Where guests open the viewer page." />
+                                <TextBlock
+                                    x:Name="PairingLocalHint"
+                                    Style="{StaticResource HintTextStyle}"
+                                    Foreground="{StaticResource TandivueAccentBrush}"
+                                    Text="Dashboard pairing needs Public gateway URL https://streaming.jacxilabs.com (not localhost)."
+                                    Visibility="Collapsed" />
+                                <TextBox
+                                    x:Name="PublicEndpoint"
+                                    AutomationProperties.AutomationId="PublicEndpoint"
+                                    Header="Public gateway URL (HTTPS tunnel to this PC, not the website)"
+                                    PlaceholderText="https://streaming.jacxilabs.com"
+                                    Text="https://streaming.jacxilabs.com" />
+                                <TextBox
+                                    x:Name="ProjectPath"
+                                    AutomationProperties.AutomationId="ProjectPath"
+                                    Header="Tandivue project folder"
+                                    PlaceholderText="Folder containing bridge and node_modules" />
+                                <TextBox
+                                    x:Name="HostKey"
+                                    AutomationProperties.AutomationId="HostKey"
+                                    Header="Host key (for web dashboard)"
+                                    IsReadOnly="True" />
+                                <TextBlock Style="{StaticResource HintTextStyle}" Text="Keep the host key private. Paste it into the dashboard Connection settings tab." />
+                            </StackPanel>
+                        </Expander>
+                    </Border>
                 </StackPanel>
-                <InfoBar
-                    x:Name="Status"
-                    AutomationProperties.AutomationId="Status"
-                    IsClosable="False"
-                    IsOpen="True"
-                    Message="Start sharing to create a private link."
-                    Title="Ready to share" />
-                <Button
-                    x:Name="Start"
-                    AutomationProperties.AutomationId="Start"
-                    Click="Start_Click"
-                    Content="Start sharing"
-                    Style="{StaticResource TandivuePrimaryButtonStyle}" />
-                <Border
-                    x:Name="PairingCard"
-                    Style="{StaticResource TandivueCardStyle}"
-                    Visibility="Collapsed">
-                    <StackPanel Spacing="14">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Dashboard pairing" />
-                        <TextBlock
-                            x:Name="PairingHint"
-                            Style="{StaticResource HintTextStyle}"
-                            Text="Use this code on the web dashboard, or open the dashboard link below. Anyone with the code can connect to this desktop until it expires." />
-                        <TextBox
-                            x:Name="PairingCode"
-                            AutomationProperties.AutomationId="PairingCode"
-                            Header="Pairing code"
-                            FontFamily="Consolas"
-                            FontSize="20"
-                            IsReadOnly="True"
-                            PlaceholderText="XXXX-XXXX" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                AutomationProperties.AutomationId="CopyPairing"
-                                Click="CopyPairing_Click"
-                                Content="Copy code" />
-                            <Button
-                                AutomationProperties.AutomationId="OpenDashboard"
-                                Click="OpenDashboard_Click"
-                                Content="Open dashboard"
-                                Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource TandivueCardStyle}">
-                    <StackPanel Spacing="14">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Invite link" />
-                        <TextBlock Style="{StaticResource HintTextStyle}" Text="Only people with this link can join. Copy it or open the viewer in your browser." />
-                        <TextBox
-                            x:Name="Link"
-                            AutomationProperties.AutomationId="Link"
-                            Header="Private share link"
-                            IsReadOnly="True"
-                            PlaceholderText="Your link appears here"
-                            TextWrapping="Wrap" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                x:Name="CopyLink"
-                                AutomationProperties.AutomationId="CopyLink"
-                                Click="Copy_Click"
-                                Content="Copy link"
-                                IsEnabled="False" />
-                            <Button
-                                x:Name="OpenViewer"
-                                AutomationProperties.AutomationId="OpenViewer"
-                                Click="Open_Click"
-                                Content="Open viewer"
-                                IsEnabled="False"
-                                Style="{StaticResource AccentButtonStyle}" />
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Spacing="16">
-                            <Image
-                                x:Name="Qr"
-                                AutomationProperties.Name="Share link QR code"
-                                Height="112"
-                                Width="112" />
+                <StackPanel x:Name="SecondaryColumn" Grid.Row="0" Grid.Column="1" Spacing="16">
+                    <Border
+                        x:Name="PairingCard"
+                        Style="{StaticResource TandivueCardStyle}"
+                        Visibility="Collapsed">
+                        <StackPanel Spacing="14">
+                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Dashboard pairing" />
                             <TextBlock
-                                MaxWidth="260"
+                                x:Name="PairingHint"
                                 Style="{StaticResource HintTextStyle}"
-                                VerticalAlignment="Center"
-                                Text="Scan from a phone after sharing starts. Keep the link private." />
+                                Text="Use this code on the web dashboard, or open the dashboard link below. Anyone with the code can connect to this desktop until it expires." />
+                            <TextBox
+                                x:Name="PairingCode"
+                                AutomationProperties.AutomationId="PairingCode"
+                                Header="Pairing code"
+                                FontFamily="Consolas"
+                                FontSize="20"
+                                IsReadOnly="True"
+                                PlaceholderText="XXXX-XXXX" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="CopyPairing"
+                                    AutomationProperties.AutomationId="CopyPairing"
+                                    Click="CopyPairing_Click"
+                                    Content="Copy code"
+                                    IsEnabled="False" />
+                                <Button
+                                    x:Name="OpenDashboard"
+                                    AutomationProperties.AutomationId="OpenDashboard"
+                                    Click="OpenDashboard_Click"
+                                    Content="Open dashboard"
+                                    IsEnabled="False" />
+                            </StackPanel>
                         </StackPanel>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource TandivueCardStyle}">
-                    <StackPanel Spacing="14">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Session" />
-                        <ToggleSwitch
-                            x:Name="Control"
-                            AutomationProperties.AutomationId="Control"
-                            Header="Guest permissions"
-                            OffContent="View only"
-                            OnContent="Control allowed"
-                            Toggled="Control_Toggled" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
-                            <Button
-                                x:Name="Pause"
-                                AutomationProperties.AutomationId="Pause"
-                                Click="Pause_Click"
-                                Content="Pause sharing" />
-                            <Button
-                                x:Name="EndSession"
-                                AutomationProperties.AutomationId="EndSession"
-                                Click="End_Click"
-                                Content="End session"
-                                Foreground="{StaticResource TandivueDangerBrush}" />
-                        </StackPanel>
-                    </StackPanel>
-                </Border>
-                <Border Style="{StaticResource TandivueCardStyle}">
-                    <StackPanel Spacing="12">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Connected guests" />
-                        <ItemsControl x:Name="Guests" AutomationProperties.AutomationId="Guests">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
+                    </Border>
+                    <Border Style="{StaticResource TandivueCardStyle}">
+                        <StackPanel Spacing="14">
+                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Invite link" />
+                            <TextBlock Style="{StaticResource HintTextStyle}" Text="Only people with this link can join. Copy it or open the viewer in your browser." />
+                            <TextBox
+                                x:Name="Link"
+                                AutomationProperties.AutomationId="Link"
+                                Header="Private share link"
+                                IsReadOnly="True"
+                                PlaceholderText="Your link appears here"
+                                TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <Button
+                                    x:Name="CopyLink"
+                                    AutomationProperties.AutomationId="CopyLink"
+                                    Click="Copy_Click"
+                                    Content="Copy link"
+                                    IsEnabled="False" />
+                                <Button
+                                    x:Name="OpenViewer"
+                                    AutomationProperties.AutomationId="OpenViewer"
+                                    Click="Open_Click"
+                                    Content="Open viewer"
+                                    IsEnabled="False" />
+                            </StackPanel>
+                            <StackPanel Orientation="Horizontal" Spacing="16">
+                                <Grid Width="112" Height="112">
                                     <Border
-                                        Margin="0,0,0,8"
+                                        x:Name="QrPlaceholder"
                                         Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                        BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                                        BorderThickness="1"
                                         CornerRadius="8"
-                                        Padding="12,10">
-                                        <TextBlock Text="{Binding}" />
+                                        Padding="12">
+                                        <TextBlock
+                                            FontSize="13"
+                                            FontWeight="SemiBold"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            HorizontalAlignment="Center"
+                                            Text="Start sharing to show QR."
+                                            TextAlignment="Center"
+                                            TextWrapping="Wrap"
+                                            VerticalAlignment="Center" />
                                     </Border>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
-                </Border>
-                <Expander
-                    AutomationProperties.Name="Connection settings"
-                    Header="Connection settings"
-                    HorizontalAlignment="Stretch"
-                    HorizontalContentAlignment="Stretch">
-                    <StackPanel Spacing="14">
-                        <TextBlock
-                            Style="{StaticResource HintTextStyle}"
-                            Text="These values apply the next time you start sharing. The host key stays in memory on the web dashboard only." />
-                        <TextBox
-                            x:Name="WebOrigin"
-                            AutomationProperties.AutomationId="WebOrigin"
-                            Header="Web application origin"
-                            PlaceholderText="https://tandivue.jacxilabs.com"
-                            Text="https://tandivue.jacxilabs.com" />
-                        <TextBlock Style="{StaticResource HintTextStyle}" Text="Where guests open the viewer page." />
-                        <TextBlock
-                            x:Name="PairingLocalHint"
-                            Style="{StaticResource HintTextStyle}"
-                            Foreground="{StaticResource TandivueAccentBrush}"
-                            Text="Dashboard pairing needs Public gateway URL https://streaming.jacxilabs.com (not localhost)."
-                            Visibility="Collapsed" />
-                        <TextBox
-                            x:Name="PublicEndpoint"
-                            AutomationProperties.AutomationId="PublicEndpoint"
-                            Header="Public gateway URL (HTTPS tunnel to this PC, not the website)"
-                            PlaceholderText="https://streaming.jacxilabs.com"
-                            Text="https://streaming.jacxilabs.com" />
-                        <TextBox
-                            x:Name="ProjectPath"
-                            AutomationProperties.AutomationId="ProjectPath"
-                            Header="Tandivue project folder"
-                            PlaceholderText="Folder containing bridge and node_modules" />
-                        <TextBox
-                            x:Name="HostKey"
-                            AutomationProperties.AutomationId="HostKey"
-                            Header="Host key (for web dashboard)"
-                            IsReadOnly="True" />
-                        <TextBlock Style="{StaticResource HintTextStyle}" Text="Keep the host key private. Paste it into the dashboard Connection settings tab." />
-                    </StackPanel>
-                </Expander>
-            </StackPanel>
+                                    <Image
+                                        x:Name="Qr"
+                                        AutomationProperties.Name="Share link QR code"
+                                        Height="112"
+                                        Width="112"
+                                        Visibility="Collapsed" />
+                                </Grid>
+                                <TextBlock
+                                    MaxWidth="260"
+                                    Style="{StaticResource HintTextStyle}"
+                                    VerticalAlignment="Center"
+                                    Text="Use your phone to scan and join." />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Grid>
         </ScrollViewer>
     </Grid>
 </Window>

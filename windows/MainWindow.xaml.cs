@@ -26,7 +26,7 @@ public sealed partial class MainWindow : Window
     Process? bridge;
     Task<string>? bridgeOutput, bridgeError;
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
-    bool ownsEngine, closing, updating;
+    bool ownsEngine, closing, updating, startingUp;
     string share = "", activeEndpoint = "https://streaming.jacxilabs.com", dashboardPairing = "";
     int guestCount;
 
@@ -36,7 +36,7 @@ public sealed partial class MainWindow : Window
         TrySetMicaBackdrop();
         ExtendsContentIntoTitleBar = true;
         SetTitleBar(AppTitleBar);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(560, 820));
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(1040, 860));
         var saved = HostStartup.LoadSettings(settingsPath, new(WebOrigin.Text, PublicEndpoint.Text, AppContext.BaseDirectory));
         WebOrigin.Text = Environment.GetEnvironmentVariable("TANDIVUE_WEB_ORIGIN") ?? saved.WebOrigin;
         PublicEndpoint.Text = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_URL") ?? saved.PublicEndpoint;
@@ -46,6 +46,7 @@ public sealed partial class MainWindow : Window
         EndSession.IsEnabled = false;
         CopyLink.IsEnabled = false;
         OpenViewer.IsEnabled = false;
+        Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
         HostKey.Text = key;
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
         tray = new() { Icon = System.Drawing.SystemIcons.Application, Text = "Tandivue", Visible = true };
@@ -78,6 +79,9 @@ public sealed partial class MainWindow : Window
 
     void UpdateDashboardPairingUi(string? code = null)
     {
+        var hasPairingCode = !string.IsNullOrWhiteSpace(code) || !string.IsNullOrWhiteSpace(dashboardPairing);
+        CopyPairing.IsEnabled = hasPairingCode;
+        OpenDashboard.IsEnabled = hasPairingCode;
         if (!UsesCloudGateway())
         {
             PairingCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -90,6 +94,21 @@ public sealed partial class MainWindow : Window
             ? "Code is active while sharing. Reconnect on the web dashboard with Connect with code."
             : "The code appears as soon as you click Start sharing (before the engine finishes setup).";
         PairingCode.Text = code ?? (dashboardPairing.Length > 0 ? dashboardPairing : "");
+    }
+
+    void ContentLayout_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        var wide = e.NewSize.Width >= 840;
+        ContentLayout.ColumnDefinitions[1].Width = new GridLength(wide ? 320 : 0);
+        ContentLayout.ColumnSpacing = wide ? 24 : 0;
+        Grid.SetColumn(SecondaryColumn, wide ? 1 : 0);
+        Grid.SetRow(SecondaryColumn, wide ? 0 : 1);
+    }
+
+    void UpdateStartButton()
+    {
+        Start.Content = startingUp ? "Starting..." : share.Length > 0 ? "Sharing active" : "Start sharing";
+        Start.IsEnabled = !closing && !startingUp && share.Length == 0;
     }
 
     void TrySetMicaBackdrop()
@@ -175,7 +194,8 @@ public sealed partial class MainWindow : Window
 
     async Task StartSharing()
     {
-        Start.IsEnabled = false;
+        startingUp = true;
+        UpdateStartButton();
         startup = new CancellationTokenSource();
         try
         {
@@ -241,7 +261,7 @@ public sealed partial class MainWindow : Window
             await Stop();
             if (ex is not OperationCanceledException) ShowError(ex);
         }
-        finally { startup.Dispose(); startup = null; Start.IsEnabled = !closing; }
+        finally { startup.Dispose(); startup = null; startingUp = false; UpdateStartButton(); }
     }
 
     async Task Act(string action, bool? control = null, CancellationToken cancellation = default)
@@ -283,9 +303,10 @@ public sealed partial class MainWindow : Window
     {
         if (session.GetProperty("id").ValueKind == JsonValueKind.Null)
         {
-            share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
+            share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0;
+            UpdateStartButton();
             CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; EndSession.IsEnabled = false;
-            Guests.ItemsSource = new[] { "No active session" };
+            Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
             Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
             Status.Severity = InfoBarSeverity.Informational;
             Status.Title = "Not sharing"; Status.Message = "Start sharing to invite a guest.";
@@ -304,7 +325,10 @@ public sealed partial class MainWindow : Window
             using (var writer = new DataWriter(stream)) { writer.WriteBytes(code.GetGraphic(8)); await writer.StoreAsync(); writer.DetachStream(); }
             stream.Seek(0);
             var image = new BitmapImage(); await image.SetSourceAsync(stream); Qr.Source = image;
+            Qr.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
+            QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         }
+        UpdateStartButton();
         Control.IsEnabled = true; Pause.IsEnabled = true; EndSession.IsEnabled = true;
         CopyLink.IsEnabled = true; OpenViewer.IsEnabled = true;
         Control.IsOn = session.GetProperty("control").GetBoolean();
@@ -351,13 +375,14 @@ public sealed partial class MainWindow : Window
             try { await RunRelay(CancellationToken.None, "down", "--name", relayName); ownsEngine = false; }
             catch (Exception ex) { failure = ex; }
         }
-        share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
+        share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0;
+        UpdateStartButton();
         var wasUpdating = updating;
         updating = true;
         Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; EndSession.IsEnabled = false;
         CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; Pause.Content = "Pause sharing";
         updating = wasUpdating;
-        Guests.ItemsSource = new[] { "No active session" };
+        Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
         dashboardPairing = "";
         UpdateDashboardPairingUi();
         Status.Severity = InfoBarSeverity.Informational;
