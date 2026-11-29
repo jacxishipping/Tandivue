@@ -72,9 +72,6 @@ if (args.Length != 1)
         "Note: $nodeExe must be resolved and forwarded in the same step as the dotnet run invocation.");
     Environment.Exit(1);
 }
-Console.WriteLine($"DEBUG: args[0] = '{args[0]}'");
-Console.WriteLine($"DEBUG: args[0].Length = {args[0].Length}");
-Console.WriteLine($"DEBUG: File.Exists(args[0]) = {File.Exists(args[0])}");
 ProcessStartInfo Child(string script)
 {
     var info = new ProcessStartInfo(args[0]);

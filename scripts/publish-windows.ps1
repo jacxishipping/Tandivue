@@ -7,7 +7,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $PSScriptRoot 'node-runtime.ps1')
-$nodeBinary = (Get-Command node -CommandType Application -ErrorAction Stop).Source
+$nodeBinary = Get-NodeExecutable
 $nodeVersion = (& $nodeBinary --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Unable to run the installed Node.js runtime.' }
 Assert-NodeRuntimeVersion -Version $nodeVersion

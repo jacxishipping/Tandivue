@@ -46,8 +46,8 @@ jobs:
           npm ci
           npm test
           ./scripts/node-runtime.test.ps1
-          $nodeExe = (Get-Command node -CommandType Application).Source
-          if (-not (Test-Path -LiteralPath $nodeExe)) { throw "Node executable not found: $nodeExe" }
+          . ./scripts/node-runtime.ps1
+          $nodeExe = Get-NodeExecutable
           dotnet run --project tests/native/NativeChecks.csproj -c Release -- "$nodeExe"
 
       - name: Build portable Windows x64 release archive

@@ -39,8 +39,8 @@ jobs:
         run: ./scripts/node-runtime.test.ps1
       - shell: pwsh
         run: |
-          $nodeExe = (Get-Command node -CommandType Application).Source
-          if (-not (Test-Path -LiteralPath $nodeExe)) { throw "Node executable not found: $nodeExe" }
+          . ./scripts/node-runtime.ps1
+          $nodeExe = Get-NodeExecutable
           dotnet run --project tests/native/NativeChecks.csproj -c Release -- "$nodeExe"
       - shell: pwsh
         run: dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
