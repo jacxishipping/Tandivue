@@ -33,8 +33,13 @@ console.log(JSON.stringify({
 check_domain() {
   local domain="$1"
   local not_after epoch now days
-  not_after=$(echo | openssl s_client -servername "$domain" -connect "${domain}:443" 2>/dev/null \
-    | openssl x509 -noout -enddate 2>/dev/null | sed 's/notAfter=//')
+  local cert="/etc/letsencrypt/live/${domain}/cert.pem"
+  if [ -r "$cert" ]; then
+    not_after=$(openssl x509 -in "$cert" -noout -enddate 2>/dev/null | sed 's/notAfter=//')
+  else
+    not_after=$(echo | openssl s_client -servername "$domain" -connect "127.0.0.1:443" 2>/dev/null \
+      | openssl x509 -noout -enddate 2>/dev/null | sed 's/notAfter=//')
+  fi
   [ -z "$not_after" ] && return 0
   epoch=$(date -d "$not_after" +%s 2>/dev/null || echo 0)
   [ "$epoch" -eq 0 ] && return 0

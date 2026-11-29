@@ -98,8 +98,12 @@ sudo systemctl daemon-reload
 sudo systemctl enable tandivue-web
 sudo systemctl restart tandivue-web nginx
 sleep 3
-if [ -n "$CERTBOT_EMAIL" ] && getent hosts "$WEB_DOMAIN" | grep -q .; then
-  sudo certbot --nginx -d "$WEB_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
+if [ -d "/etc/letsencrypt/live/${WEB_DOMAIN}" ] || [ -n "${CERTBOT_EMAIL:-}" ]; then
+  if [ -n "${CERTBOT_EMAIL:-}" ]; then
+    sudo certbot --nginx -d "$WEB_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
+  else
+    sudo certbot --nginx -d "$WEB_DOMAIN" --non-interactive --redirect || true
+  fi
 fi
 curl -s -o /dev/null -w "local_http=%{http_code}\n" -H "Host: ${WEB_DOMAIN}" http://127.0.0.1/
 curl -sf http://127.0.0.1:3000/api/health | head -c 240

@@ -14,18 +14,21 @@ fail=0
 msgs=()
 
 probe() {
-  local name="$1" url="$2"
-  local code body
-  code=$(curl -sS -m 25 -o /tmp/tandivue-probe.json -w "%{http_code}" "$url" || echo "000")
-  if [ "$code" != "200" ]; then
+  local name="$1" url="$2" resolve="$3"
+  local code body status
+  set +e
+  code=$(curl -sS -m 25 --resolve "$resolve" -o /tmp/tandivue-probe.json -w "%{http_code}" "$url")
+  status=$?
+  set -e
+  if [ "$status" -ne 0 ] || [ "$code" != "200" ]; then
     body=$(head -c 400 /tmp/tandivue-probe.json 2>/dev/null || true)
     fail=1
-    msgs+=("$name HTTP $code url=$url body=$body")
+    msgs+=("$name HTTP ${code:-000} url=$url body=$body")
   fi
 }
 
-probe "web" "https://${WEB_DOMAIN}/api/health"
-probe "gateway" "https://${STREAM_DOMAIN}/health"
+probe "web" "https://${WEB_DOMAIN}/api/health" "${WEB_DOMAIN}:443:127.0.0.1"
+probe "gateway" "https://${STREAM_DOMAIN}/health" "${STREAM_DOMAIN}:443:127.0.0.1"
 
 if [ "$fail" -eq 0 ]; then
   exit 0

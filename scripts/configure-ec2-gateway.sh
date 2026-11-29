@@ -95,7 +95,11 @@ sudo systemctl daemon-reload
 sudo systemctl enable tandivue-gateway
 sudo systemctl restart tandivue-gateway nginx
 sleep 2
-if [ -n "$CERTBOT_EMAIL" ] && getent hosts "$STREAM_DOMAIN" | grep -q .; then
-  sudo certbot --nginx -d "$STREAM_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
+if [ -d "/etc/letsencrypt/live/${STREAM_DOMAIN}" ] || [ -n "${CERTBOT_EMAIL:-}" ]; then
+  if [ -n "${CERTBOT_EMAIL:-}" ]; then
+    sudo certbot --nginx -d "$STREAM_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
+  else
+    sudo certbot --nginx -d "$STREAM_DOMAIN" --non-interactive --redirect || true
+  fi
 fi
 systemctl is-active tandivue-gateway nginx
