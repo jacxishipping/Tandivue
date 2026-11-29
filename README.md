@@ -71,9 +71,9 @@ Closing during startup cancels the setup child process and then attempts to stop
 
 ## Web host dashboard
 
-Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. The live viewer and dashboard preview include in-call text chat and shared annotations. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
+Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. The live viewer and dashboard preview include in-call text chat, shared annotations, and optional local screen recording. Recording is processed in the viewer's browser and downloaded as WebM; it contains the received screen video only, not audio, chat, or annotations. Its in-memory buffer is capped at 512 MiB and recording stops at that limit. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
 
-Chat and annotation activity is bounded and held in gateway memory for the active session only. Audio/video calling, recording, waiting rooms, and scheduled meetings are not implemented yet; they require media transport and account/meeting services beyond the current screen-sharing gateway.
+Chat and annotation activity is bounded and held in gateway memory for the active session only. Audio/video calling, waiting rooms, and scheduled meetings are not implemented yet; they require media transport and account/meeting services beyond the current screen-sharing gateway.
 
 ## Connection settings and startup recovery
 

@@ -9,11 +9,83 @@ import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,Pro
 type Props={endpoint:string;token:string;id:string;control?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void};
 export function Stream({endpoint,token,id,control=false,onControlState,onControlEnded}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
+ const recorder=useRef<MediaRecorder|null>(null),recordingStream=useRef<MediaStream|null>(null),recordingChunks=useRef<Blob[]>([]),recordingBytes=useRef(0),recordingLimitExceeded=useRef(false),recordingUrl=useRef<string|null>(null),recordingUnmounted=useRef(false);
  const generation=useRef(0),sequence=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
- const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[toaster]=useState(()=>createToaster());
+ const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[toaster]=useState(()=>createToaster());
  const retries=useRef(0);
  useEffect(()=>{setChatOpen(false);setDrawing(false);},[endpoint,token,id]);
+ useEffect(()=>{
+  recordingUnmounted.current=false;
+  setRecordingSupported(typeof MediaRecorder!=='undefined'&&typeof HTMLCanvasElement!=='undefined'&&typeof HTMLCanvasElement.prototype.captureStream==='function');
+  return()=>{
+   recordingUnmounted.current=true;
+   if(recorder.current&&recorder.current.state!=='inactive')recorder.current.stop();
+   if(recordingUrl.current)URL.revokeObjectURL(recordingUrl.current);
+  };
+ },[]);
+ function toggleRecording(){
+  const active=recorder.current;
+  if(active){if(active.state!=='inactive')active.stop();return;}
+  const surface=canvas.current;
+  if(!surface||!surface.width||!surface.height){toaster.error('Wait for the desktop stream before recording.');return;}
+  let captured:MediaStream|null=null;
+  try{
+   captured=surface.captureStream(30);
+   const mimeType=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
+   const next=new MediaRecorder(captured,mimeType?{mimeType}:undefined);
+   recordingChunks.current=[];
+   recordingBytes.current=0;
+   recordingLimitExceeded.current=false;
+   recordingStream.current=captured;
+   recorder.current=next;
+   next.ondataavailable=event=>{
+    if(!event.data.size)return;
+    recordingBytes.current+=event.data.size;
+    if(recordingBytes.current>512*1024*1024){
+     recordingLimitExceeded.current=true;
+     recordingChunks.current=[];
+     toaster.error('Recording stopped at the 512 MiB browser-memory limit. Download shorter recordings.');
+     if(next.state!=='inactive')next.stop();
+     return;
+    }
+    recordingChunks.current.push(event.data);
+   };
+   next.onerror=()=>{toaster.error('The browser could not continue recording. Stop and try again.');if(next.state!=='inactive')next.stop();};
+   next.onstop=()=>{
+    const blob=new Blob(recordingChunks.current,{type:next.mimeType||'video/webm'});
+    recordingChunks.current=[];
+    recordingStream.current?.getTracks().forEach(track=>track.stop());
+    recordingStream.current=null;
+    recorder.current=null;
+    setRecording(false);
+    if(recordingLimitExceeded.current){recordingLimitExceeded.current=false;recordingBytes.current=0;return;}
+    if(!blob.size){toaster.error('No video was captured. Reconnect and try again.');return;}
+    const url=URL.createObjectURL(blob),name=`Tandivue-${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
+    if(recordingUnmounted.current){
+     const link=document.createElement('a');link.href=url;link.download=name;link.click();
+     window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+     return;
+    }
+    if(recordingUrl.current)URL.revokeObjectURL(recordingUrl.current);
+    recordingUrl.current=url;
+    setRecordingName(name);
+    setRecordingUrlReady(true);
+    toaster.success('Recording is ready to download. It contains screen video only.');
+   };
+   next.start(1000);
+   setRecording(true);
+  }catch(error){
+   captured?.getTracks().forEach(track=>track.stop());
+   recordingStream.current=null;
+   recorder.current=null;
+   toaster.error((error as Error).message||'The browser could not start recording.');
+  }
+ }
+ function downloadRecording(){
+  if(!recordingUrl.current)return;
+  const link=document.createElement('a');link.href=recordingUrl.current;link.download=recordingName;link.click();
+ }
  function inputReady(){return !!(control&&generation.current&&socket.current?.readyState===WebSocket.OPEN);}
  function sendInput(event:InputEvent|null){
   if(!event||!inputReady())return;
@@ -66,6 +138,7 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
    if(disposed)return;
    generation.current=0;inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
    const closed=classifyClose(e.code,opened,control);
+   if(recorder.current&&recorder.current.state!=='inactive')recorder.current.stop();
    if(closed.reconnectViewOnly){onControlEnded?.(closed.message);return;}
    if(!failed&&closed.retry&&retries.current<5){
     const attempt=++retries.current;
@@ -116,6 +189,9 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
   <Toolbar className={sessionStyles.toolbar} aria-label="Session tools">
    <ToolbarButton aria-pressed={chatOpen} onClick={()=>setChatOpen(value=>!value)}>Chat</ToolbarButton>
    <ToolbarButton aria-pressed={drawing} onClick={()=>setDrawing(value=>!value)}>Annotate</ToolbarButton>
+   <ToolbarButton aria-pressed={recording} aria-label={recording?'Stop local screen recording':'Start local screen recording'} title="Records screen video in this browser only. Audio, chat, and annotations are not included." disabled={!recordingSupported||(!recording&&!!status)} onClick={toggleRecording}>{recording?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop recording</>:'Record screen'}</ToolbarButton>
+   {recordingUrlReady&&<ToolbarButton onClick={downloadRecording}>Download recording</ToolbarButton>}
+   {recording&&<span className={sessionStyles.recordingLabel} role="status">Screen video only</span>}
    {control&&<><ToolbarButton onClick={()=>clipboard(false)}>Send clipboard</ToolbarButton><ToolbarButton onClick={()=>clipboard(true)}>Copy remote clipboard</ToolbarButton></>}
   </Toolbar>
   <ToastRegion toaster={toaster} className="toast-region" aria-label="Stream notifications">{()=><Toast className="toast"><ToastTitle/><ToastDescription/></Toast>}</ToastRegion>

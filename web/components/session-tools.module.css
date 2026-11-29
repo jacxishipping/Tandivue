@@ -197,6 +197,8 @@
   bottom: 12px;
   left: 50%;
   display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: 7px;
   transform: translateX(-50%);
   padding: 8px;
@@ -214,6 +216,29 @@
   border-color: #bcf49b;
   background: #252e24;
   color: #d7f5c4;
+}
+
+.toolbar button:disabled {
+  cursor: not-allowed;
+  opacity: .48;
+}
+
+.recordingDot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: #ef6257;
+  vertical-align: 1px;
+}
+
+.recordingLabel {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 3px;
+  color: #f0b5af;
+  font-size: 11px;
 }
 
 @media (max-width: 550px) {
