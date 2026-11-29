@@ -41,6 +41,11 @@ public sealed partial class MainWindow : Window
         WebOrigin.Text = Environment.GetEnvironmentVariable("TANDIVUE_WEB_ORIGIN") ?? saved.WebOrigin;
         PublicEndpoint.Text = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_URL") ?? saved.PublicEndpoint;
         ProjectPath.Text = Environment.GetEnvironmentVariable("TANDIVUE_ROOT") ?? Environment.GetEnvironmentVariable("SCREENSHARE_ROOT") ?? saved.ProjectPath;
+        var displays = HostStartup.CaptureDisplays();
+        if (saved.OutputDevice != null && displays.All(display => display.DeviceName != saved.OutputDevice))
+            displays.Add(new(saved.OutputDevice, $"Unavailable display ({saved.OutputDevice})"));
+        CaptureDisplay.ItemsSource = displays;
+        CaptureDisplay.SelectedItem = displays.First(display => display.DeviceName == saved.OutputDevice);
         Control.IsEnabled = false;
         Pause.IsEnabled = false;
         EndSession.IsEnabled = false;
@@ -109,6 +114,7 @@ public sealed partial class MainWindow : Window
     {
         Start.Content = startingUp ? "Starting..." : share.Length > 0 ? "Sharing active" : "Start sharing";
         Start.IsEnabled = !closing && !startingUp && share.Length == 0;
+        CaptureDisplay.IsEnabled = !closing && !startingUp && share.Length == 0;
     }
 
     void TrySetMicaBackdrop()
@@ -206,7 +212,12 @@ public sealed partial class MainWindow : Window
                 throw new Exception("Choose the Tandivue project folder in Connection settings, or run the prepared portable build.");
             if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectPath.Text, "node_modules", "screen-relay", "dist", "cli", "relay.mjs")))
                 throw new InvalidOperationException("The desktop engine dependency is missing. Run npm ci in the Tandivue project folder or use a prepared portable build.");
-            var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text);
+            var selectedDisplay = CaptureDisplay.SelectedItem as CaptureDisplay
+                ?? throw new InvalidOperationException("Choose a display before starting the share.");
+            if (selectedDisplay.DeviceName is string outputDevice &&
+                HostStartup.CaptureDisplays().All(display => display.DeviceName != outputDevice))
+                throw new InvalidOperationException("The selected display is no longer available. Choose a connected display and try again.");
+            var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text, selectedDisplay.DeviceName);
             HostStartup.RequireSeparateGateway(settings.WebOrigin, settings.PublicEndpoint);
             var remoteGateway = !HostStartup.IsLoopback(new Uri(settings.PublicEndpoint).Host);
             HostStartup.RequireFreePort(8080);
@@ -228,7 +239,7 @@ public sealed partial class MainWindow : Window
             Status.Title = "Starting desktop engine...";
             Status.Message = "First-time setup may take several minutes.";
             ownsEngine = true;
-            await RunRelay(startup.Token, "up", "-d", "--yes", "--name", relayName, "--bind", "127.0.0.1", "--port", "8080");
+            await RunRelay(startup.Token, HostStartup.RelayUpArguments(relayName, settings.OutputDevice));
             var state = await RunRelay(startup.Token, "status", "--name", relayName, "--show-token");
             var engine = HostStartup.Engine(state, relayName);
             startup.Token.ThrowIfCancellationRequested();

@@ -3,14 +3,17 @@ import {configuredOrigin} from '../../bridge/origin.mjs';
 import {useEffect,useRef,useState} from 'react';
 import {parseMessage,encodeAck,encodeInput,HID_KEYS,h264Codec,type InputEvent} from 'screen-relay/protocol';
 import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../lib/stream-input.mjs';
+import {SessionTools} from './session-tools';
+import sessionStyles from './session-tools.module.css';
 import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,ProgressTrack} from '@ui-sdk/react/progress';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
 type Props={endpoint:string;token:string;id:string;control?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void};
 export function Stream({endpoint,token,id,control=false,onControlState,onControlEnded}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const generation=useRef(0),sequence=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
- const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[toaster]=useState(()=>createToaster());
+ const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[toaster]=useState(()=>createToaster());
  const retries=useRef(0);
+ useEffect(()=>{setChatOpen(false);setDrawing(false);},[endpoint,token,id]);
  function inputReady(){return !!(control&&generation.current&&socket.current?.readyState===WebSocket.OPEN);}
  function sendInput(event:InputEvent|null){
   if(!event||!inputReady())return;
@@ -104,5 +107,17 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
    toaster.success(read?'Copied from the desktop':'Clipboard sent');
   }catch(e){toaster.error((e as Error).message);}
  }
- return <div className="stream-wrap"><canvas ref={canvas} tabIndex={0} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>{status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}{control&&<Toolbar className="clipboard" aria-label="Clipboard"><ToolbarButton onClick={()=>clipboard(false)}>Send clipboard</ToolbarButton><ToolbarButton onClick={()=>clipboard(true)}>Copy remote clipboard</ToolbarButton></Toolbar>}<ToastRegion toaster={toaster} className="toast-region" aria-label="Stream notifications">{()=><Toast className="toast"><ToastTitle/><ToastDescription/></Toast>}</ToastRegion></div>
+ return <div className="stream-wrap">
+  <div className={sessionStyles.stage}>
+   <canvas ref={canvas} tabIndex={0} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
+   <SessionTools endpoint={endpoint} token={token} chatOpen={chatOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)}/>
+  </div>
+  {status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}
+  <Toolbar className={sessionStyles.toolbar} aria-label="Session tools">
+   <ToolbarButton aria-pressed={chatOpen} onClick={()=>setChatOpen(value=>!value)}>Chat</ToolbarButton>
+   <ToolbarButton aria-pressed={drawing} onClick={()=>setDrawing(value=>!value)}>Annotate</ToolbarButton>
+   {control&&<><ToolbarButton onClick={()=>clipboard(false)}>Send clipboard</ToolbarButton><ToolbarButton onClick={()=>clipboard(true)}>Copy remote clipboard</ToolbarButton></>}
+  </Toolbar>
+  <ToastRegion toaster={toaster} className="toast-region" aria-label="Stream notifications">{()=><Toast className="toast"><ToastTitle/><ToastDescription/></Toast>}</ToastRegion>
+ </div>
 }

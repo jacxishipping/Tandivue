@@ -5,14 +5,70 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
 namespace ScreenShare.Host;
 
 internal sealed record RelayResult(int ExitCode, string StandardOutput, string StandardError);
 internal sealed record EngineConnection(string Url, string Token);
-internal sealed record ConnectionSettings(string WebOrigin, string PublicEndpoint, string ProjectPath);
+internal sealed record ConnectionSettings(string WebOrigin, string PublicEndpoint, string ProjectPath, string? OutputDevice = null);
+internal sealed record CaptureDisplay(string? DeviceName, string Label);
 
 internal static class HostStartup
 {
+    const int DisplayDeviceAttachedToDesktop = 0x1;
+    const int DisplayDevicePrimaryDevice = 0x4;
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    struct DisplayDevice
+    {
+        public int Size;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+        public int StateFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceId;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+
+        public DisplayDevice(int size)
+        {
+            Size = size;
+            DeviceName = string.Empty;
+            DeviceString = string.Empty;
+            StateFlags = 0;
+            DeviceId = string.Empty;
+            DeviceKey = string.Empty;
+        }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    static extern bool EnumDisplayDevices(string? device, uint deviceNumber, ref DisplayDevice displayDevice, uint flags);
+
+    public static List<CaptureDisplay> CaptureDisplays()
+    {
+        var displays = new List<CaptureDisplay> { new(null, "Primary display (automatic)") };
+        for (uint index = 0; ; index++)
+        {
+            var display = new DisplayDevice(Marshal.SizeOf<DisplayDevice>());
+            if (!EnumDisplayDevices(null, index, ref display, 0)) break;
+            if ((display.StateFlags & DisplayDeviceAttachedToDesktop) == 0 || string.IsNullOrWhiteSpace(display.DeviceName)) continue;
+            var label = string.IsNullOrWhiteSpace(display.DeviceString) ? display.DeviceName : $"{display.DeviceString} ({display.DeviceName})";
+            if ((display.StateFlags & DisplayDevicePrimaryDevice) != 0) label += " - Primary";
+            displays.Add(new(display.DeviceName, label));
+        }
+        return displays;
+    }
+
+    public static string[] RelayUpArguments(string relayName, string? outputDevice)
+    {
+        var arguments = new List<string> { "up", "-d", "--yes", "--name", relayName, "--bind", "127.0.0.1", "--port", "8080" };
+        if (!string.IsNullOrWhiteSpace(outputDevice))
+        {
+            arguments.Add("--output");
+            arguments.Add(outputDevice);
+        }
+        return arguments.ToArray();
+    }
+
     public static string Origin(string value, string name)
     {
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var uri) ||

@@ -1,0 +1,236 @@
+.stage {
+  position: relative;
+  display: grid;
+  place-items: center;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.layer.isDrawing {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.controls {
+  position: absolute;
+  z-index: 4;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px;
+  border: 1px solid #40464b;
+  border-radius: 8px;
+  background: #191d21ee;
+}
+
+.controls button {
+  padding: 6px 9px;
+  font-size: 11px;
+}
+
+.color {
+  width: 20px;
+  height: 20px;
+  min-width: 20px;
+  padding: 0;
+  border: 2px solid #edf0f2;
+  border-radius: 50%;
+}
+
+.color:not(.selected) {
+  border-color: #687178;
+}
+
+.chat {
+  position: absolute;
+  z-index: 5;
+  top: 12px;
+  right: 12px;
+  bottom: 56px;
+  display: flex;
+  flex-direction: column;
+  width: min(320px, calc(100% - 24px));
+  border: 1px solid #40464b;
+  border-radius: 11px;
+  background: #171a1df5;
+  color: #edf0f2;
+  overflow: hidden;
+}
+
+.chatHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid #2a2e32;
+  font-size: 12px;
+}
+
+.chatHead button,
+.compose button {
+  padding: 6px 9px;
+  font-size: 11px;
+}
+
+.log {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 12px;
+}
+
+.message {
+  padding: 9px 2px;
+  border-bottom: 1px solid #2a2e32;
+}
+
+.message > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.message time {
+  color: #92999f;
+  font-size: 10px;
+}
+
+.message p,
+.empty,
+.error {
+  margin: 5px 0 0;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.empty {
+  padding: 10px 2px;
+  color: #aab0b5;
+}
+
+.error {
+  margin: 0;
+  padding: 8px 12px;
+  color: #ffc4bf;
+}
+
+.notice {
+  position: absolute;
+  z-index: 6;
+  right: 12px;
+  bottom: 56px;
+  max-width: min(360px, calc(100% - 24px));
+  border: 1px solid #77443e;
+  border-radius: 7px;
+  background: #372322;
+  color: #ffc4bf;
+  padding: 9px 12px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.compose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 8px;
+  padding: 10px;
+  border-top: 1px solid #2a2e32;
+}
+
+.compose textarea {
+  min-width: 0;
+  resize: vertical;
+  border: 1px solid #34393e;
+  border-radius: 6px;
+  background: #101315;
+  color: #edf0f2;
+  padding: 8px;
+  font: inherit;
+  font-size: 12px;
+}
+
+.compose textarea:focus-visible {
+  outline: 2px solid #bcf49b;
+  outline-offset: 2px;
+}
+
+.compose button {
+  background: #bcf49b;
+  border-color: #bcf49b;
+  color: #17200f;
+}
+
+.compose button:disabled {
+  opacity: .45;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.toolbar {
+  position: absolute;
+  z-index: 6;
+  bottom: 12px;
+  left: 50%;
+  display: flex;
+  gap: 7px;
+  transform: translateX(-50%);
+  padding: 8px;
+  border: 1px solid #40464b;
+  border-radius: 10px;
+  background: #191d21ee;
+}
+
+.toolbar button {
+  padding: 7px 10px;
+  font-size: 11px;
+}
+
+.toolbar button[aria-pressed="true"] {
+  border-color: #bcf49b;
+  background: #252e24;
+  color: #d7f5c4;
+}
+
+@media (max-width: 550px) {
+  .chat {
+    top: 8px;
+    right: 8px;
+    bottom: 54px;
+    width: min(300px, calc(100% - 16px));
+  }
+
+  .toolbar {
+    bottom: 8px;
+    width: max-content;
+    max-width: calc(100% - 16px);
+  }
+
+  .toolbar button {
+    padding: 7px;
+  }
+}

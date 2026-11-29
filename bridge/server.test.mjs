@@ -7,6 +7,39 @@ class FakeWSS {close(){}}
 const key='a'.repeat(64);
 async function setup(t,capabilities=async()=>({}),ws={WebSocketServer:FakeWSS,WebSocket:EventEmitter},env={},sdkMethods={}){const gateway=await createGateway({...env,HOST_TOKEN:key},{ws,sdk:{createClient:()=>({capabilities,...sdkMethods})}});await new Promise(resolve=>gateway.server.listen(0,'127.0.0.1',resolve));t.after(()=>gateway.close());const base=`http://127.0.0.1:${gateway.server.address().port}`;return {gateway,base,call:async(action,overrides={})=>{const r=await fetch(base+'/host',{method:action?'POST':'GET',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json',...overrides},...(action?{body:JSON.stringify(action)}:{})});return {status:r.status,data:await r.json()};}};}
 test('host lifecycle preserves token across pause, rotates on restart, and ends',async t=>{const {call}=await setup(t);assert.equal((await call()).data.id,null);const start=(await call({action:'start'})).data;assert.equal(start.control,false);const hash=new URLSearchParams(new URL(start.link).hash.slice(1));assert.equal(hash.get('token').length,64);assert.equal((await call({action:'pause'})).data.paused,true);assert.equal((await call({action:'pause'})).data.link,start.link);assert.equal((await call({action:'permission',control:true})).data.control,true);const restart=(await call({action:'start'})).data;assert.notEqual(restart.id,start.id);assert.notEqual(restart.link,start.link);assert.equal((await call({action:'end'})).data.id,null);});
+test('session activity authorizes chat and annotations with the private session token',async t=>{
+ const {call,base}=await setup(t);
+ const session=(await call({action:'start'})).data;
+ const token=new URLSearchParams(new URL(session.link).hash.slice(1)).get('token');
+ const request=(method,body,authorization=`Bearer ${token}`)=>fetch(base+'/activity',{method,headers:{Authorization:authorization,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+ assert.equal((await request('GET')).status,200);
+ assert.equal((await request('GET',null,'Bearer wrong')).status,403);
+ const message=await request('POST',{type:'message',name:'Participant 1',text:'Hello'});
+ assert.equal(message.status,201);
+ assert.equal((await message.json()).message.text,'Hello');
+ const annotation=await request('POST',{type:'annotation',color:'#f8c56a',points:[[0.1,0.2],[0.8,0.9]]});
+ assert.equal(annotation.status,201);
+ let activity=await (await request('GET')).json();
+ assert.equal(activity.messages.length,1);
+ assert.equal(activity.annotations.length,1);
+ assert.equal((await request('DELETE',{type:'annotations'})).status,400);
+ for(const body of [
+  {type:'message',name:'',text:'Hello'},
+  {type:'message',name:'Participant',text:' '},
+  {type:'message',name:'x'.repeat(33),text:'Hello'},
+  {type:'message',name:'Participant',text:'x'.repeat(1001)},
+  {type:'annotation',color:'#ffffff',points:[[0,0],[1,1]]},
+  {type:'annotation',color:'#f8c56a',points:[[0,0],[1,1.1]]},
+  {type:'annotation',color:'#f8c56a',points:[[0,0]]},
+ ])
+  assert.equal((await request('POST',body)).status,400);
+ assert.equal((await request('DELETE')).status,200);
+ activity=await (await request('GET')).json();
+ assert.equal(activity.messages.length,1);
+ assert.equal(activity.annotations.length,0);
+ await call({action:'start'});
+ assert.equal((await request('GET')).status,403);
+});
 test('host rejects wrong tokens, foreign origins, and invalid permission types',async t=>{const {call,base}=await setup(t);assert.equal((await call(null,{Authorization:'Bearer wrong'})).status,403);const foreign=await fetch(base+'/host',{headers:{Origin:'https://foreign.example',Authorization:'Bearer '+key}});assert.equal(foreign.status,403);await call({action:'start'});assert.equal((await call({action:'permission',control:'false'})).status,400);});
 test('failed engine probe does not create a session',async t=>{const {call}=await setup(t,async()=>{throw Error('Engine offline');});const response=await call({action:'start'});assert.equal(response.status,503);assert.match(response.data.error,/offline/);assert.equal((await call()).data.id,null);});
 test('upgrade denies untrusted origin and paused sessions before handshake',async t=>{const {call,gateway}=await setup(t);const s=(await call({action:'start'})).data;const token=new URLSearchParams(new URL(s.link).hash.slice(1)).get('token');function denied(origin){let destroyed=false;const socket={write(){},destroy(){destroyed=true;}};gateway.server.emit('upgrade',{url:`/s/${s.id}`,headers:{origin,'sec-websocket-protocol':`nsl1, bearer.${token}`}},socket,Buffer.alloc(0));assert.equal(destroyed,true);}denied('https://foreign.example');await call({action:'pause'});denied('http://localhost:3000');await call({action:'end'});denied('http://localhost:3000');});

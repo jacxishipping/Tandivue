@@ -1,0 +1,286 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-29T04:11:07.143Z",
+  "title": "Design System: Tandivue",
+  "extensions": {
+    "colorMeta": {
+      "graphite": {
+        "role": "neutral",
+        "displayName": "Graphite",
+        "tonalRamp": [
+          "oklch(0.15 0.0024 248.12)",
+          "oklch(0.25 0.0037 248.12)",
+          "oklch(0.35 0.0046 248.12)",
+          "oklch(0.45 0.0051 248.12)",
+          "oklch(0.60 0.0050 248.12)",
+          "oklch(0.75 0.0037 248.12)",
+          "oklch(0.85 0.0024 248.12)",
+          "oklch(0.95 0.0008 248.12)"
+        ]
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Panel",
+        "tonalRamp": [
+          "oklch(0.15 0.0034 248.17)",
+          "oklch(0.25 0.0053 248.17)",
+          "oklch(0.35 0.0067 248.17)",
+          "oklch(0.45 0.0074 248.17)",
+          "oklch(0.60 0.0071 248.17)",
+          "oklch(0.75 0.0053 248.17)",
+          "oklch(0.85 0.0034 248.17)",
+          "oklch(0.95 0.0012 248.17)"
+        ]
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Border",
+        "tonalRamp": [
+          "oklch(0.15 0.0042 248.14)",
+          "oklch(0.25 0.0065 248.14)",
+          "oklch(0.35 0.0082 248.14)",
+          "oklch(0.45 0.0091 248.14)",
+          "oklch(0.60 0.0087 248.14)",
+          "oklch(0.75 0.0065 248.14)",
+          "oklch(0.85 0.0042 248.14)",
+          "oklch(0.95 0.0014 248.14)"
+        ]
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Text",
+        "tonalRamp": [
+          "oklch(0.15 0.0019 236.50)",
+          "oklch(0.25 0.0030 236.50)",
+          "oklch(0.35 0.0037 236.50)",
+          "oklch(0.45 0.0041 236.50)",
+          "oklch(0.60 0.0040 236.50)",
+          "oklch(0.75 0.0030 236.50)",
+          "oklch(0.85 0.0019 236.50)",
+          "oklch(0.95 0.0007 236.50)"
+        ]
+      },
+      "muted": {
+        "role": "neutral",
+        "displayName": "Muted",
+        "tonalRamp": [
+          "oklch(0.15 0.0054 243.73)",
+          "oklch(0.25 0.0085 243.73)",
+          "oklch(0.35 0.0107 243.73)",
+          "oklch(0.45 0.0118 243.73)",
+          "oklch(0.60 0.0114 243.73)",
+          "oklch(0.75 0.0085 243.73)",
+          "oklch(0.85 0.0054 243.73)",
+          "oklch(0.95 0.0019 243.73)"
+        ]
+      },
+      "signal-mint": {
+        "role": "primary",
+        "displayName": "Signal Mint",
+        "tonalRamp": [
+          "oklch(0.15 0.0588 134.52)",
+          "oklch(0.25 0.0916 134.52)",
+          "oklch(0.35 0.1154 134.52)",
+          "oklch(0.45 0.1280 134.52)",
+          "oklch(0.60 0.1232 134.52)",
+          "oklch(0.75 0.0916 134.52)",
+          "oklch(0.85 0.0588 134.52)",
+          "oklch(0.95 0.0203 134.52)"
+        ]
+      },
+      "button": {
+        "role": "neutral",
+        "displayName": "Button",
+        "tonalRamp": [
+          "oklch(0.15 0.0043 248.18)",
+          "oklch(0.25 0.0067 248.18)",
+          "oklch(0.35 0.0084 248.18)",
+          "oklch(0.45 0.0093 248.18)",
+          "oklch(0.60 0.0090 248.18)",
+          "oklch(0.75 0.0067 248.18)",
+          "oklch(0.85 0.0043 248.18)",
+          "oklch(0.95 0.0015 248.18)"
+        ]
+      },
+      "button-hover": {
+        "role": "neutral",
+        "displayName": "Button Hover",
+        "tonalRamp": [
+          "oklch(0.15 0.0055 243.19)",
+          "oklch(0.25 0.0085 243.19)",
+          "oklch(0.35 0.0108 243.19)",
+          "oklch(0.45 0.0119 243.19)",
+          "oklch(0.60 0.0115 243.19)",
+          "oklch(0.75 0.0085 243.19)",
+          "oklch(0.85 0.0055 243.19)",
+          "oklch(0.95 0.0019 243.19)"
+        ]
+      },
+      "primary-ink": {
+        "role": "primary",
+        "displayName": "Primary Ink",
+        "tonalRamp": [
+          "oklch(0.15 0.0153 131.33)",
+          "oklch(0.25 0.0238 131.33)",
+          "oklch(0.35 0.0299 131.33)",
+          "oklch(0.45 0.0332 131.33)",
+          "oklch(0.60 0.0320 131.33)",
+          "oklch(0.75 0.0238 131.33)",
+          "oklch(0.85 0.0153 131.33)",
+          "oklch(0.95 0.0053 131.33)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Primary Hover",
+        "tonalRamp": [
+          "oklch(0.15 0.0495 134.19)",
+          "oklch(0.25 0.0771 134.19)",
+          "oklch(0.35 0.0972 134.19)",
+          "oklch(0.45 0.1077 134.19)",
+          "oklch(0.60 0.1037 134.19)",
+          "oklch(0.75 0.0771 134.19)",
+          "oklch(0.85 0.0495 134.19)",
+          "oklch(0.95 0.0171 134.19)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Main headline",
+        "purpose": "32px by default, 27px at and below 1150px."
+      },
+      "body": {
+        "displayName": "System body",
+        "purpose": "Segoe UI, Arial, sans-serif; shared by technical fields as well as ordinary copy."
+      },
+      "meta": {
+        "displayName": "Compact metadata",
+        "purpose": "Small status chips, share links, and footer details."
+      }
+    },
+    "shadows": [
+      {
+        "name": "monitor-illustration",
+        "value": "0 12px 35px #0003",
+        "purpose": "Existing empty-state monitor illustration only; ordinary panels are shadow-free."
+      }
+    ],
+    "motion": [
+      {
+        "name": "viewer-toolbar-opacity",
+        "value": "opacity 0.2s ease",
+        "purpose": "Toolbar opacity increases on hover or focus-within; reduced-motion preference removes transitions."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide-stage",
+        "value": "(min-width:1500px)"
+      },
+      {
+        "name": "compact-desktop",
+        "value": "(max-width:1150px)"
+      },
+      {
+        "name": "icon-rail",
+        "value": "(max-width:900px)"
+      },
+      {
+        "name": "mobile",
+        "value": "(max-width:550px)"
+      }
+    ],
+    "sourceFiles": [
+      "web/app/globals.css",
+      "web/app/page.tsx",
+      "web/app/s/[id]/page.tsx",
+      "web/components/ui.tsx",
+      "web/tailwind.config.ts"
+    ],
+    "scope": "Implemented web interface only; no Windows-native styling inferred.",
+    "tonalRampPolicy": "Derived OKLCH preview ramps, not additional application palette tokens."
+  },
+  "components": [
+    {
+      "name": "Primary sharing action",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The mint sharing action, with its existing hover, disabled, and keyboard-focus states.",
+      "html": "<button class=\"ds-primary\">Start sharing</button>",
+      "css": ".ds-primary{font:14px 'Segoe UI', Arial, sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border,#2a2e32);border-radius:7px;padding:10px 14px;cursor:pointer;background:var(--green,#bcf49b);border-color:var(--green,#bcf49b);color:#17200f;font-size:12px;font-weight:600;padding:12px 17px;white-space:nowrap}.ds-primary:hover{background:#d0ffb4}.ds-primary:focus-visible{outline:2px solid var(--green,#bcf49b);outline-offset:4px}.ds-primary:disabled{opacity:.4;cursor:not-allowed}"
+    },
+    {
+      "name": "Neutral action",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "The neutral action used by secondary controls.",
+      "html": "<button class=\"ds-button\">Pause</button>",
+      "css": ".ds-button{font:14px 'Segoe UI', Arial, sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border,#2a2e32);border-radius:7px;padding:10px 14px;cursor:pointer;background:#23272b;color:#edf0f2}.ds-button:hover{background:#30363b}.ds-button:focus-visible{outline:2px solid var(--green,#bcf49b);outline-offset:4px}.ds-button:disabled{opacity:.4;cursor:not-allowed}"
+    },
+    {
+      "name": "Empty-stage setup action",
+      "kind": "button",
+      "refersTo": "button-stage",
+      "description": "The pale setup action inside the desktop empty state.",
+      "html": "<button class=\"ds-stage-button\">Set up Windows host</button>",
+      "css": ".ds-stage-button{font:14px 'Segoe UI', Arial, sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border,#2a2e32);border-radius:7px;padding:10px 14px;cursor:pointer;font-size:12px;background:#e1e8e1;color:#1b241b;border:0;padding:10px 15px}.ds-stage-button:hover{background:white}.ds-stage-button:focus-visible{outline:2px solid var(--green,#bcf49b);outline-offset:4px}.ds-stage-button:disabled{opacity:.4;cursor:not-allowed}"
+    },
+    {
+      "name": "Selected navigation",
+      "kind": "nav",
+      "refersTo": "navigation-active",
+      "description": "The selected item in the full-width desktop navigation.",
+      "html": "<nav class=\"ds-navigation\"><button class=\"ds-nav ds-selected\">Overview</button><button class=\"ds-nav\">Connection settings</button></nav>",
+      "css": ".ds-navigation{display:grid;gap:6px}.ds-nav{font:14px 'Segoe UI', Arial, sans-serif;display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid var(--border,#2a2e32);border-radius:7px;padding:10px 14px;cursor:pointer;border:0;background:transparent;color:#aab0b5;font-size:12px;padding:12px;justify-content:flex-start;width:100%}.ds-nav.ds-selected{background:#252b26;color:#d7f5c4}.ds-nav:hover{background:#30363b}.ds-nav:focus-visible{outline:2px solid var(--green,#bcf49b);outline-offset:4px}"
+    },
+    {
+      "name": "Host setup field",
+      "kind": "input",
+      "refersTo": "host-field",
+      "description": "The labeled gateway field from the host connection form.",
+      "html": "<label class=\"ds-field-label\">Gateway URL<input class=\"ds-field\" value=\"http://localhost:8090\" /></label>",
+      "css": ".ds-field-label{display:grid;gap:6px;font:11px 'Segoe UI', Arial, sans-serif;color:#edf0f2}.ds-field{font:inherit;background:#111714;border:1px solid #455440;border-radius:6px;padding:10px;color:white;width:100%}.ds-field:focus-visible{outline:2px solid var(--green,#bcf49b);outline-offset:4px}"
+    },
+    {
+      "name": "Session status chip",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "description": "A compact, transparent outlined status label; its wording must reflect real state.",
+      "html": "<span class=\"ds-status\">View only</span>",
+      "css": ".ds-status{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--border,#2a2e32);border-radius:5px;padding:4px 8px;color:#b6bdc3;background:transparent;font:10px 'Segoe UI', Arial, sans-serif}"
+    },
+    {
+      "name": "Session panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "A flat container with a divided header and a separately padded body.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-panel-header\">Session details</div><div class=\"ds-panel-body\"><h3>Guest permissions</h3><p>Guests can watch your screen</p></div></section>",
+      "css": ".ds-panel{font:14px 'Segoe UI', Arial, sans-serif;color:#edf0f2;border:1px solid var(--border,#2a2e32);border-radius:11px;overflow:hidden;background:var(--panel,#171a1d)}.ds-panel-header{display:flex;align-items:center;height:54px;padding:0 20px;border-bottom:1px solid var(--border,#2a2e32);font-size:12px}.ds-panel-body{padding:22px 18px}.ds-panel-body h3{font-size:13px;font-weight:600;margin:0}.ds-panel-body p{color:var(--muted,#92999f);line-height:1.65;font-size:11px;margin:8px 0 16px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The screen is the main visual.",
+    "overview": "Graphite canvas, narrow navigation, expansive stage, compact inspector. Copy is left-aligned except centered empty states. This records the existing web UI, not Windows-native styling or a redesign.",
+    "keyCharacteristics": [
+      "Tonal surfaces, thin borders, restrained mint.",
+      "System type and explicit permission states."
+    ],
+    "rules": [
+      {
+        "name": "The State Truth Rule",
+        "body": "Show real session state, not decorative activity.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do preserve the screen-first stage, compact inspector, and responsive rail.",
+      "Do keep permission, connection, and guest information truthful."
+    ],
+    "donts": [
+      "Don't add simulated viewers, live metrics, or fabricated activity.",
+      "Don't invent monospace endpoints or infer native styling from this web capture.",
+      "Don't spread shadows, gradients, pills, or mint fills indiscriminately."
+    ]
+  }
+}

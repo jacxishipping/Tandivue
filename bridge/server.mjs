@@ -27,12 +27,14 @@ const pairingService=env.PAIRING_SERVICE_KEY||'';
 const agentRegistration=env.AGENT_REGISTRATION_SECRET||'';
 const gatewayTenant=env.GATEWAY_TENANT_ID||'';
 const hostPostAttempts=new Map();
+const activityAttempts=new Map();
 function clearPairingsFor(token){for(const [code,entry] of pairings)if(entry.token===token)pairings.delete(code);}
 function agentReady(token){const a=agents.get(token);return a?.ws?.readyState===1;}
 function clientIp(req){return req.headers['x-forwarded-for']?.split(',')[0]?.trim()||req.socket.remoteAddress||'';}
 function rateBucket(map,key,limit,windowMs){const slot=map.get(key)||{count:0,reset:now()+windowMs};if(now()>slot.reset){slot.count=0;slot.reset=now()+windowMs;}slot.count++;map.set(key,slot);return slot.count<=limit;}
 function pairAllowed(req){return rateBucket(pairAttempts,clientIp(req),24,60000);}
 function hostPostAllowed(token){return rateBucket(hostPostAttempts,token,120,60000);}
+function activityAllowed(token){return !!session&&!isExpired(session,peers.size>0,now())&&equal(token,session.token);}
 function pairingAuthorized(req){
  if(pairingService)return equal(pairingService,pairingServiceKey(req.headers));
  return !!req.headers.origin;
@@ -55,20 +57,24 @@ function attachAgent(token,ws){
     }
    }
   }catch{/* ignore */}});
- ws.on('close',()=>{clearPairingsFor(token);agents.delete(token);if(session?.hostToken===token){disconnect(4004,'Host disconnected');session=null;}});
+ ws.on('close',()=>{clearPairingsFor(token);agents.delete(token);if(session?.hostToken===token){disconnect(4004,'Host disconnected');activityAttempts.delete(session.token);session=null;}});
 }
 let session=null;const peers=new Map();let controller=null;let hostCommands=Promise.resolve();
 function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;}
-function prune(){if(session&&isExpired(session,peers.size>0,now())){disconnect(4004,'Session expired');session=null;}}
+function prune(){if(session&&isExpired(session,peers.size>0,now())){disconnect(4004,'Session expired');activityAttempts.delete(session.token);session=null;}}
 function snapshot(){prune();return session?{id:session.id,paused:session.paused,control:session.control,expires:session.expires,viewers:[...peers].map(([id])=>({id,name:'Browser '+id.slice(0,4),controlling:controller===id})),link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[]};}
 function hasControllerCredential(header){const peer=controller?peers.get(controller):null;return !!peer&&equal(header,peer.credential);}
-async function body(req){
+async function body(req,maxBytes=4096){
  const chunks=[];let size=0;
- for await(const chunk of req){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>4096)throw Object.assign(new Error('Request too large'),{status:413});chunks.push(bytes);}
+ for await(const chunk of req){const bytes=Buffer.from(chunk);size+=bytes.length;if(size>maxBytes)throw Object.assign(new Error('Request too large'),{status:413});chunks.push(bytes);}
  if(!size)return{};
  let value;try{value=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Object.assign(new Error('Invalid JSON body'),{status:400});}
  if(!value||typeof value!=='object'||Array.isArray(value))throw Object.assign(new Error('JSON body must be an object'),{status:400});
  return value;
+}
+function validPoints(points){
+ return Array.isArray(points)&&points.length>=2&&points.length<=256&&points.every(point=>
+  Array.isArray(point)&&point.length===2&&point.every(value=>typeof value==='number'&&Number.isFinite(value)&&value>=0&&value<=1));
 }
 async function openEngineStream(peerId,control,hostToken){
  if(!edge){
@@ -114,7 +120,7 @@ const server=http.createServer(async(req,res)=>{
   prune();
   return send(200,{ts:new Date().toISOString(),...operationalMetrics()});
  }
- res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
+ res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin'); res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller');res.setHeader('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
  if(req.headers.origin&&req.headers.origin!==origin){res.writeHead(403).end();return;}
  if(req.headers.origin===origin&&req.headers['access-control-request-private-network']==='true'){res.setHeader('Access-Control-Allow-Private-Network','true');}
  if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
@@ -131,14 +137,59 @@ const server=http.createServer(async(req,res)=>{
  prune();
  const invalid=message=>Object.assign(new Error(message),{status:400});
  const hostToken=bearer(req.headers.authorization);
- if(b.action==='start'){await engineCapabilities(req.headers.authorization);disconnect(4004,'Session ended');const t=now();session={id:randomUUID(),token:secret(),paused:false,control:false,expires:t+3600000,lastActive:t,hostToken};}
- else if(b.action==='end'){disconnect(4004,'Session ended');session=null;}
+ if(b.action==='start'){await engineCapabilities(req.headers.authorization);disconnect(4004,'Session ended');if(session)activityAttempts.delete(session.token);const t=now();session={id:randomUUID(),token:secret(),paused:false,control:false,expires:t+3600000,lastActive:t,hostToken,messages:[],annotations:[]};}
+ else if(b.action==='end'){disconnect(4004,'Session ended');if(session)activityAttempts.delete(session.token);session=null;}
  else if(session&&['pause','permission'].includes(b.action)){if(b.action==='permission'&&typeof b.control!=='boolean')throw invalid('control must be a boolean');if(b.action==='pause'){session.paused=!session.paused;disconnect(session.paused?4002:4000,session.paused?'Session paused':'Session changed');}else{disconnect(4005,'Permissions changed');session.control=b.control;}}
  else throw invalid('Unknown action or no active session');
  return snapshot();});
  hostCommands=command.catch(()=>{});
  return send(200,await command);
  }await hostCommands;return send(200,snapshot());}
+ if(url.pathname==='/activity'){
+  const token=bearer(req.headers.authorization);
+  if(!activityAllowed(token))return send(403,{error:'This session link is invalid or expired.'});
+  if(req.method==='GET'){
+   session.lastActive=now();
+   return send(200,{messages:session.messages,annotations:session.annotations});
+  }
+  if(req.method!=='DELETE'&&req.method!=='POST')return send(405,{error:'Method not allowed'});
+  if(!rateBucket(activityAttempts,token,60,60000))return send(429,{error:'Too many chat or annotation updates. Wait a minute and try again.'});
+  if(req.method==='DELETE'){
+   const authorizedSession=session;
+   const request=await body(req);
+   if(Object.keys(request).length)return send(400,{error:'Clearing annotations does not accept a request body.'});
+   prune();
+   if(session!==authorizedSession||!activityAllowed(token))return send(403,{error:'Session access was revoked.'});
+   session.annotations=[];
+   session.lastActive=now();
+   return send(200,{annotations:[]});
+  }
+  const authorizedSession=session;
+  const b=await body(req,16384);
+  prune();
+  if(session!==authorizedSession||!activityAllowed(token))return send(403,{error:'Session access was revoked.'});
+  if(b.type==='message'){
+   const name=typeof b.name==='string'?b.name.trim():'';
+   const text=typeof b.text==='string'?b.text.trim():'';
+   if(!name||name.length>32||/[\u0000-\u001f\u007f]/.test(name)||!text||text.length>1000||text.includes('\0'))
+    return send(400,{error:'Chat messages need a name (up to 32 characters) and text (up to 1,000 characters).'});
+   const message={id:randomUUID(),name,text,createdAt:now()};
+   session.messages.push(message);
+   if(session.messages.length>100)session.messages.shift();
+   session.lastActive=now();
+   return send(201,{message});
+  }
+  if(b.type==='annotation'){
+   const colors=['#f8c56a','#f3736c','#7ab8ff'];
+   if(!colors.includes(b.color)||!validPoints(b.points))return send(400,{error:'Annotations need a supported color and 2–256 normalized points.'});
+   const annotation={id:randomUUID(),color:b.color,points:b.points,createdAt:now()};
+   session.annotations.push(annotation);
+   if(session.annotations.length>100)session.annotations.shift();
+   session.lastActive=now();
+   return send(201,{annotation});
+  }
+  return send(400,{error:'Activity type must be message or annotation.'});
+ }
  if(url.pathname==='/clipboard'&&req.method==='POST'){
  const token=bearer(req.headers.authorization);
  if(!canStream(session,token,now(),peers.size>0)||!controller)return send(403,{error:'Control required'});

@@ -1,6 +1,6 @@
 # Tandivue
 
-Next.js 15 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on November 29, 2026 covers 47 gateway/transport/browser-client tests, 34 native startup checks, strict TypeScript checking, a Next.js production build, and a self-contained Windows publish with native startup and normal shutdown. Real desktop capture, browser decoding, and cross-machine HTTPS streaming still require the manual checks below.
+Next.js 15 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on November 29, 2026 covers 66 gateway/transport/browser-client tests, 40 native startup/display checks, strict TypeScript checking, a Next.js production build, and a self-contained Windows publish with native startup and normal shutdown. Real desktop capture, browser decoding, and cross-machine HTTPS streaming still require the manual checks below.
 
 ## Name and domain
 
@@ -11,8 +11,8 @@ The Windows source project and C# namespace retain the internal `ScreenShare.Hos
 ## Structure
 
 * `web/`: App Router dashboard, `/s/[id]` viewer, UI SDK action primitive, Tailwind and application styles.
-* `bridge/`: authenticated host API, in-memory session lifecycle, WebSocket proxy, clipboard API.
-* `windows/`: unpackaged x64 WinUI 3 application, screen-relay process management, QR code, guest list, tray quick actions and join notifications.
+* `bridge/`: authenticated host API, in-memory session lifecycle, WebSocket proxy, clipboard, chat, and annotation APIs.
+* `windows/`: unpackaged x64 WinUI 3 application, screen-relay process management, display selection, QR code, guest list, tray quick actions and join notifications.
 
 ## Web development
 
@@ -53,7 +53,7 @@ dotnet build windows/ScreenShare.Host.csproj -p:Platform=x64
 dotnet run --project windows/ScreenShare.Host.csproj -p:Platform=x64
 ```
 
-If launching from Visual Studio, set `TANDIVUE_ROOT` or enter the repository path in Connection settings. Click **Start sharing**. First-time screen-relay setup can take several minutes and may require MSYS2/winget; the application displays startup failures. Its hidden child process runs `screen-relay up -d --yes --name <unique-name> --port 8080`. Screen-relay performs the capture/encoding; no custom desktop capture code is used. The gateway starts only after the engine is ready and its SDK capabilities probe succeeds.
+If launching from Visual Studio, set `TANDIVUE_ROOT` or enter the repository path in Connection settings. Choose a connected display under **Screen to share**, then click **Start sharing**. The engine can select a display, but does not support selecting an individual window. First-time screen-relay setup can take several minutes and may require MSYS2/winget; the application displays startup failures. Its hidden child process runs `screen-relay up -d --yes --name <unique-name> --port 8080`, adding `--output <device>` for a selected display. Screen-relay performs the capture/encoding; no custom desktop capture code is used. The gateway starts only after the engine is ready and its SDK capabilities probe succeeds.
 
 The app creates a private host key for the gateway, starts `node bridge/server.mjs`, creates a view-only session, and displays its link and QR code. Guests open that complete link. Enable **Control allowed** before a guest selects **Request control**. A second controller is refused; guests release control before handing it off. Pause and permission changes disconnect streams immediately; guests use Reconnect. Ending the session invalidates its token. Closing the app awaits gateway shutdown and stops only its own named screen-relay session. Tray actions open, pause/resume, and end sharing; the app currently closes rather than minimizing to tray.
 
@@ -71,7 +71,9 @@ Closing during startup cancels the setup child process and then attempts to stop
 
 ## Web host dashboard
 
-Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
+Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. The live viewer and dashboard preview include in-call text chat and shared annotations. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
+
+Chat and annotation activity is bounded and held in gateway memory for the active session only. Audio/video calling, recording, waiting rooms, and scheduled meetings are not implemented yet; they require media transport and account/meeting services beyond the current screen-sharing gateway.
 
 ## Connection settings and startup recovery
 
@@ -113,7 +115,7 @@ The native UI supplies environment variables from `.env.example` to its gateway 
 
 The [screen-relay Node SDK](https://github.com/vercel-labs/screen-relay/blob/main/src/sdk/index.ts) handles capabilities and clipboard. The browser uses its [protocol exports](https://github.com/vercel-labs/screen-relay/blob/main/src/protocol/index.ts) to parse frames, derive the H.264 codec, acknowledge frames, and encode keyboard, pointer and wheel input. WebCodecs decodes Annex B H.264 into a focusable canvas. Frames are acknowledged after decoding so browser decoding time contributes to backpressure. Frames discarded while awaiting a new generation's keyframe are still acknowledged. Decoding queues and gateway send buffers are bounded. Input ownership waits for the engine's control-ready message, and held inputs release on tab blur, visibility loss, and pointer cancellation. No latency or FPS claim has been measured here.
 
-Session IDs are UUIDs, viewer and host tokens are separate 256-bit secrets. Viewer tokens travel in URL fragments and WebSocket subprotocols, rather than query strings. Gateway HTTP APIs use bearer headers, exact-origin CORS, and no-store responses. A controller-specific socket credential gates clipboard operations. The gateway forwards only ACK messages from view-only sockets and reserves one controlling stream at a time. The engine adds its own input ownership enforcement. Host permission changes close every stream before changing access. Tokens are memory-only, expire after one hour, and expire after 15 minutes without streams. Restarting the gateway invalidates every link. Clipboard transfer is explicitly initiated and requires browser clipboard permission; text is capped at 4 KiB by this MVP gateway.
+Session IDs are UUIDs, viewer and host tokens are separate 256-bit secrets. Viewer tokens travel in URL fragments and WebSocket subprotocols, rather than query strings. Gateway HTTP APIs use bearer headers, exact-origin CORS, and no-store responses. A controller-specific socket credential gates clipboard operations. Chat and annotations require the private session token, are limited in size/rate, and live only in the active in-memory session. The gateway forwards only ACK messages from view-only sockets and reserves one controlling stream at a time. The engine adds its own input ownership enforcement. Host permission changes close every stream before changing access. Tokens are memory-only, expire after one hour, and expire after 15 minutes without streams. Restarting the gateway invalidates every link. Clipboard transfer is explicitly initiated and requires browser clipboard permission; text is capped at 4 KiB by this MVP gateway.
 
 Host API mutations are serialized: ending a session during an asynchronous engine probe cannot resurrect it. Clipboard operations recheck controller ownership after reading the request body and after awaiting an engine clipboard read, protecting against permission revocation during either operation. Malformed JSON, non-object bodies, and invalid request targets return client errors rather than taking down the gateway; request sizes are bounded in UTF-8 bytes.
 
@@ -149,7 +151,7 @@ For an isolated Windows UI smoke test after publishing, run `./scripts/test-nati
 
 The typecheck command generates Next.js route types first, so it also works before the first production build. Use `.dotnet/dotnet.exe` for the native commands if the workspace SDK is not on PATH. Publishing additionally requires the matching Node license as described above.
 
-Local results on November 29, 2026: all 34 tests pass; strict typecheck and the Next.js production build pass; root/web npm audits and the NuGet vulnerability check report no known vulnerabilities; the x64 native build has zero warnings/errors; and a fresh self-contained portable build opens a main window and closes normally with exit code 0. The transport tests use the real pinned screen-relay SDK and ws implementation against a local HTTP/WebSocket engine fixture. They verify upstream credentials, binary forwarding, view-only input filtering, exclusive control, clipboard authorization/read/write, revocation, and foreign-origin rejection without capturing a desktop or injecting OS input. Unit tests also cover token rotation, lifecycle serialization, expiry/pause policy, endpoint validation, malformed requests, byte limits, and split UTF-8 bodies.
+Local results on November 29, 2026: all 66 gateway/transport tests and 40 native startup/display checks pass; the Next.js production build and x64 native build pass with zero native warnings/errors. The transport tests use the real pinned screen-relay SDK and ws implementation against a local HTTP/WebSocket engine fixture. They verify upstream credentials, binary forwarding, view-only input filtering, exclusive control, clipboard authorization/read/write, revocation, and foreign-origin rejection without capturing a desktop or injecting OS input. Unit tests also cover token rotation, lifecycle serialization, expiry/pause policy, endpoint validation, malformed requests, byte limits, and split UTF-8 bodies.
 
 `.github/workflows/validate.yml` defines gateway tests, web typecheck/build, and Windows build/publish jobs, including a check for the app's compiled PRI resource index. These hosted CI jobs have not been run from this workspace.
 

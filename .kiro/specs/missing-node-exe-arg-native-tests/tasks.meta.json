@@ -1,0 +1,200 @@
+{
+  "pbtResults": {
+    "1. Write bug condition exploration test": {
+      "status": "passed",
+      "failingExample": "Counterexample: invoked `dotnet run --project tests/native/NativeChecks.csproj -c Release` (repo-local .dotnet SDK 8.0.428) with NO `-- $nodeExe` suffix. Result: all 32 non-child-process checks PASS (origin, gateway, engine, failure parsing, ports, settings), then `Unhandled exception. System.Exception: Supply the Node.js executable for child-process checks. at Program.<Main>$(String[] args) in tests\\native\\Program.cs:line 61`. Exit code 3762504530 (non-zero). The error message contains NO corrected command shape (no `NativeChecks.csproj` guidance, no `-- $nodeExe` suffix, no `Get-Command` resolution hint) — the bare exception confirms the bug exists.",
+      "lastRunTimestamp": 1795949935377
+    },
+    "2. Write preservation property tests (BEFORE implementing fix)": {
+      "status": "passed",
+      "lastRunTimestamp": 1795950393627
+    },
+    "3.6 Verify bug condition exploration test now passes": {
+      "status": "passed",
+      "lastRunTimestamp": 1795950830347
+    },
+    "3.7 Verify preservation tests still pass": {
+      "status": "passed",
+      "lastRunTimestamp": 1795950897914
+    }
+  },
+  "executionHistory": {
+    "1. Write bug condition exploration test": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949855894
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949860097
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949941111
+      }
+    ],
+    "2. Write preservation property tests (BEFORE implementing fix)": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856147
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949942432
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950399949
+      }
+    ],
+    "3.1 Improve `Program.cs` argument guard to emit actionable error message": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856269
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950402782
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950442147
+      }
+    ],
+    "3.2 Apply quoting hardening to `.github/workflows/validate.yml`": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856483
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950443654
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950457291
+      }
+    ],
+    "3.3 Apply quoting hardening to `.github/workflows/release-windows.yml`": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856611
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950458789
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950468525
+      }
+    ],
+    "3.4 Update `README.md` local validation command": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856732
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950470034
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950485777
+      }
+    ],
+    "3.5 Grep repository for all `NativeChecks.csproj` invocation sites and confirm coverage": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856863
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950487215
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950806730
+      }
+    ],
+    "3.6 Verify bug condition exploration test now passes": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949856977
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950808661
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950834255
+      }
+    ],
+    "3.7 Verify preservation tests still pass": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949857092
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950835574
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950902317
+      }
+    ],
+    "4. Checkpoint - Ensure all tests pass": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795949857221
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950904006
+      },
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950992309
+      }
+    ],
+    "3. Fix for missing Node.js executable argument in native test runner invocation": [
+      {
+        "executionId": "f29d91e2-f568-450a-a966-f3339e22ac95",
+        "chatSessionId": "sess_5256f56d-c768-4c1d-813d-33f986cb9843",
+        "timestamp": 1795950902524
+      }
+    ]
+  }
+}

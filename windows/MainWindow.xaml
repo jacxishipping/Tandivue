@@ -61,6 +61,18 @@
                         Click="Start_Click"
                         Content="Start sharing"
                         Style="{StaticResource TandivuePrimaryButtonStyle}" />
+                    <StackPanel Spacing="6">
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Screen to share" />
+                        <ComboBox
+                            x:Name="CaptureDisplay"
+                            AutomationProperties.AutomationId="CaptureDisplay"
+                            AutomationProperties.Name="Screen to share"
+                            DisplayMemberPath="Label"
+                            SelectedValuePath="DeviceName" />
+                        <TextBlock
+                            Style="{StaticResource HintTextStyle}"
+                            Text="Choose a connected display. Window sharing is not available yet." />
+                    </StackPanel>
                     <Border Style="{StaticResource TandivueCardStyle}">
                         <StackPanel Spacing="14">
                             <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Session controls" />
