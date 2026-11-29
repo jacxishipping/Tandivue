@@ -32,6 +32,11 @@
   pointer-events: none;
 }
 
+.controlTarget {
+  position: relative;
+  z-index: 4;
+}
+
 .layer.isDrawing {
   pointer-events: auto;
   cursor: crosshair;
