@@ -1,0 +1,2 @@
+import {test} from 'node:test';import assert from 'node:assert/strict';import {secret,equal,canStream} from './policy.mjs';
+test('credentials cannot bypass pause or expiry',()=>{const token=secret();const s={token,expires:200,paused:false};assert.equal(canStream(s,token,100),true);assert.equal(canStream(s,secret(),100),false);assert.equal(canStream(s,token,201),false);s.paused=true;assert.equal(canStream(s,token,100),false);assert.equal(equal(undefined,token),false);});

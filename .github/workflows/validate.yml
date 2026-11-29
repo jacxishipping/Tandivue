@@ -1,0 +1,39 @@
+name: Validate
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm test
+      - run: node --check bridge/server.mjs
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: ./scripts/node-runtime.test.ps1
+      - run: dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
+      - run: dotnet publish windows/ScreenShare.Host.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o dist/windows-validation
+      - shell: pwsh
+        run: |
+          if (-not (Test-Path -LiteralPath dist/windows-validation/Tandivue.Host.pri)) { throw "Published WinUI resource index is missing." }

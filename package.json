@@ -1,0 +1,17 @@
+{
+  "name": "tandivue",
+  "private": true,
+  "scripts": {
+    "dev": "npm --prefix web run dev",
+    "build": "npm --prefix web run build",
+    "bridge": "node bridge/server.mjs",
+    "test": "node --test bridge/*.test.mjs"
+  },
+  "dependencies": {
+    "screen-relay": "0.1.5",
+    "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

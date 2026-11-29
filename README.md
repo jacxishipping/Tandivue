@@ -1,0 +1,126 @@
+# Tandivue
+
+Next.js 15 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on November 29, 2026 covers 34 gateway/transport tests, strict TypeScript checking, a Next.js production build, and a self-contained Windows publish with native startup and normal shutdown. Real desktop capture, browser decoding, and cross-machine HTTPS streaming still require the manual checks below.
+
+## Name and domain
+
+**Tandivue** (TAN-di-view) combines the idea of tandem collaboration with a shared view. The `.com` registry returned no registration record for `tandivue.com` on November 29, 2026 at 02:36 UTC. This is a point-in-time registration check, not a reservation, purchase, or trademark clearance. Recheck with a registrar before registering; do not use this as a production origin until you own and configure it.
+
+The Windows source project and C# namespace retain the internal `ScreenShare.Host` identifier; the product and executable are named Tandivue. `TANDIVUE_ROOT` is preferred, and the older `SCREENSHARE_ROOT` environment variable remains a compatible fallback.
+
+## Structure
+
+* `web/`: App Router dashboard, `/s/[id]` viewer, UI SDK action primitive, Tailwind and application styles.
+* `bridge/`: authenticated host API, in-memory session lifecycle, WebSocket proxy, clipboard API.
+* `windows/`: unpackaged x64 WinUI 3 application, screen-relay process management, QR code, guest list, tray quick actions and join notifications.
+
+## Web development
+
+Install Node.js 22 or newer, then run from the repository root:
+
+```powershell
+npm ci
+npm --prefix web ci
+npm --prefix web run dev
+```
+
+The named portless command opens `https://tandivue.localhost`. Portless may need to trust its local certificate authority. For an initial plain-loopback smoke test use `npm --prefix web run dev:direct`, which serves `http://localhost:3000`. The native app defaults to this direct URL. For portless, change the native app's Web application origin to `https://tandivue.localhost` and expose the gateway via a trusted HTTPS alias/tunnel, then enter that URL as Public gateway URL. The gateway accepts plain HTTP only for loopback or localhost origins; remote web, gateway, and engine endpoints must use HTTPS.
+
+Upstream portless reference: [named commands and aliases](https://github.com/vercel-labs/portless). `portless alias relay 8090` can provide a local HTTPS gateway alias; configure `https://relay.localhost` in the app. Localhost names are local to the viewing device and cannot serve internet guests.
+
+## Build and run the Windows host
+
+Prerequisites: Windows 11 x64, .NET 8 SDK, Node.js 22+ available on PATH, and NuGet access for the pinned Windows SDK, WinUI, and PRI build-tool packages. Visual Studio is optional for the command-line build. Run the application in the signed-in user's interactive desktop, not a service or SSH session.
+
+Install a workspace-local .NET SDK with Microsoft's official installer (no machine-wide installation or administrator privileges required):
+
+```powershell
+. ./scripts/install-dotnet.ps1
+```
+
+If downloads are blocked, obtain an official Windows x64 .NET 8 **SDK ZIP** on a connected machine, place it in this workspace, then run:
+
+```powershell
+. ./scripts/install-dotnet.ps1 -OfflineArchive ./dotnet-sdk-win-x64.zip
+```
+
+The installer verifies that `.dotnet/dotnet.exe --list-sdks` reports an 8.0 SDK. Dot-sourcing updates the current shell's PATH; other shells can call `.dotnet/dotnet.exe` explicitly. The portable publishing script automatically prefers this local SDK. See Microsoft's [dotnet-install reference](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-install-script).
+
+```powershell
+$env:TANDIVUE_ROOT = (Get-Location).Path
+dotnet restore windows/ScreenShare.Host.csproj
+dotnet build windows/ScreenShare.Host.csproj -p:Platform=x64
+dotnet run --project windows/ScreenShare.Host.csproj -p:Platform=x64
+```
+
+If launching from Visual Studio, set `TANDIVUE_ROOT` or enter the repository path in Connection settings. Click **Start sharing**. First-time screen-relay setup can take several minutes and may require MSYS2/winget; the application displays startup failures. Its hidden child process runs `screen-relay up -d --yes --name <unique-name> --port 8080`. Screen-relay performs the capture/encoding; no custom desktop capture code is used. The gateway starts only after the engine is ready and its SDK capabilities probe succeeds.
+
+The app creates a private host key for the gateway, starts `node bridge/server.mjs`, creates a view-only session, and displays its link and QR code. Guests open that complete link. Enable **Control allowed** before a guest selects **Request control**. A second controller is refused; guests release control before handing it off. Pause and permission changes disconnect streams immediately; guests use Reconnect. Ending the session invalidates its token. Closing the app awaits gateway shutdown and stops only its own named screen-relay session. Tray actions open, pause/resume, and end sharing; the app currently closes rather than minimizing to tray.
+
+Ports 8080 and 8090 must be free. Multiple simultaneous native hosts on the same machine are not supported. To prepare a portable folder on a Windows build machine, run:
+
+```powershell
+./scripts/publish-windows.ps1
+```
+
+This publishes the self-contained .NET/Windows App SDK app, copies the gateway, installs its production dependencies, and bundles the build machine's Node executable with its license. Launch `dist/tandivue-windows-x64/Tandivue.Host.exe`; the host finds its gateway and Node runtime beside the executable. The script rejects unsupported Node versions before building and verifies that the compiled WinUI resource index is included. If the Node installation does not contain a sibling `LICENSE` file, supply the official license matching that exact Node version with `-NodeLicensePath C:\path\to\NODE-LICENSE.txt`. A clean portable publish and native launch/normal-shutdown smoke test passed locally. First-time screen-relay engine setup still needs network access and its Windows build prerequisites. MSIX installation, signing, automatic tunnel provisioning, and a fully offline engine bundle remain release work.
+
+Closing during startup cancels the setup child process and then attempts to stop the app's unique named relay, including partially completed startup. Native gateway commands are serialized so polling cannot race permission changes. Startup failures remain visible after cleanup.
+
+## Web host dashboard
+
+Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
+
+## Remote guests and Vercel
+
+Deploy the web application to Vercel with **Root Directory `web`** and **Include source files outside of the Root Directory in the Build Step** enabled: the browser imports the shared validator from `bridge/origin.mjs`. Keep the repository available to the build; do not upload `web/` alone. The gateway itself must stay on the host, not in a Vercel Function. See the [Vercel monorepo FAQ](https://vercel.com/docs/monorepos/monorepo-faq) for the shared-source setting. Point the native app's Web application origin at the resulting HTTPS origin. Provide an HTTPS tunnel/reverse proxy to `http://127.0.0.1:8090` with WebSocket upgrade support, then put its HTTPS origin in Public gateway URL **before starting**. Do not expose port 8080 directly: the gateway is the permission boundary. Keep its local upstream Host header as loopback. The gateway binds loopback; a tunnel agent on the same machine is needed for remote guests. Vercel Functions do not proxy persistent streams. This architecture requires a host tunnel; it does not supply TeamViewer-style managed NAT traversal.
+
+```text
+WinUI app -> screen-relay engine :8080 (loopback)
+          -> session gateway    :8090 (loopback)
+Browser   -> Next.js UI on Vercel
+Browser   -> HTTPS/WSS tunnel -> gateway -> engine
+```
+
+The native UI supplies environment variables from `.env.example` to its gateway child. The standalone gateway reads process environment, not `.env` automatically. For CLI attachment on Linux/macOS, start screen-relay with `npx screen-relay up -d --yes`, set `HOST_TOKEN`, `WEB_ORIGIN`, `PUBLIC_BRIDGE_URL`, and optionally `ENGINE_URL`/`ENGINE_TOKEN`, then run `npm run bridge`. Connect through dashboard settings.
+
+## Protocol and session design
+
+The [screen-relay Node SDK](https://github.com/vercel-labs/screen-relay/blob/main/src/sdk/index.ts) handles capabilities and clipboard. The browser uses its [protocol exports](https://github.com/vercel-labs/screen-relay/blob/main/src/protocol/index.ts) to parse frames, derive the H.264 codec, acknowledge frames, and encode keyboard, pointer and wheel input. WebCodecs decodes Annex B H.264 into a focusable canvas. Frames are acknowledged after decoding so browser decoding time contributes to backpressure. Frames discarded while awaiting a new generation's keyframe are still acknowledged. Decoding queues and gateway send buffers are bounded. Input ownership waits for the engine's control-ready message, and held inputs release on tab blur, visibility loss, and pointer cancellation. No latency or FPS claim has been measured here.
+
+Session IDs are UUIDs, viewer and host tokens are separate 256-bit secrets. Viewer tokens travel in URL fragments and WebSocket subprotocols, rather than query strings. Gateway HTTP APIs use bearer headers, exact-origin CORS, and no-store responses. A controller-specific socket credential gates clipboard operations. The gateway forwards only ACK messages from view-only sockets and reserves one controlling stream at a time. The engine adds its own input ownership enforcement. Host permission changes close every stream before changing access. Tokens are memory-only, expire after one hour, and expire after 15 minutes without streams. Restarting the gateway invalidates every link. Clipboard transfer is explicitly initiated and requires browser clipboard permission; text is capped at 4 KiB by this MVP gateway.
+
+Host API mutations are serialized: ending a session during an asynchronous engine probe cannot resurrect it. Clipboard operations recheck controller ownership after reading the request body and after awaiting an engine clipboard read, protecting against permission revocation during either operation. Malformed JSON, non-object bodies, and invalid request targets return client errors rather than taking down the gateway; request sizes are bounded in UTF-8 bytes.
+
+The web UI builds action controls with `@ui-sdk/core` primitives and `@ui-sdk/react/primitive` parts. UI SDK is a behavior library rather than a styled component kit; layouts, form inputs, and visual styling use semantic HTML and CSS. Root and web manifests pin dependency versions and include npm lockfiles; use `npm ci` for reproducible installs.
+
+Chrome and Edge with WebCodecs are the primary targets. Other browsers require H.264 WebCodecs support; unsupported browsers show a clear message. Firefox compatibility and an alternate decoder are not implemented. Clipboard, high-DPI interaction, Safari, and real hardware streaming require manual verification.
+
+## Optional cloud path
+
+Cloud provisioning is not implemented. A Vercel Sandbox can run a Linux screen-relay desktop and this gateway, exposing the gateway through its HTTPS port endpoint. Supply sandbox credentials only server-side, retain gateway permissions, and terminate the sandbox when its session ends. Never put a Vercel API token in a viewer link. See [screen-relay](https://github.com/vercel-labs/screen-relay) for the version-matched Sandbox skill and image instructions.
+
+## Validation
+
+After installing dependencies with `npm ci` in the root and `web/`:
+
+```powershell
+npm test
+node --check bridge/server.mjs
+npm --prefix web run typecheck
+npm run build
+npm audit --audit-level=low
+npm --prefix web audit --audit-level=low
+./scripts/node-runtime.test.ps1
+dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
+dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-transitive
+./scripts/publish-windows.ps1
+```
+
+The typecheck command generates Next.js route types first, so it also works before the first production build. Use `.dotnet/dotnet.exe` for the native commands if the workspace SDK is not on PATH. Publishing additionally requires the matching Node license as described above.
+
+Local results on November 29, 2026: all 34 tests pass; strict typecheck and the Next.js production build pass; root/web npm audits and the NuGet vulnerability check report no known vulnerabilities; the x64 native build has zero warnings/errors; and a fresh self-contained portable build opens a main window and closes normally with exit code 0. The transport tests use the real pinned screen-relay SDK and ws implementation against a local HTTP/WebSocket engine fixture. They verify upstream credentials, binary forwarding, view-only input filtering, exclusive control, clipboard authorization/read/write, revocation, and foreign-origin rejection without capturing a desktop or injecting OS input. Unit tests also cover token rotation, lifecycle serialization, expiry/pause policy, endpoint validation, malformed requests, byte limits, and split UTF-8 bodies.
+
+`.github/workflows/validate.yml` defines gateway tests, web typecheck/build, and Windows build/publish jobs, including a check for the app's compiled PRI resource index. These hosted CI jobs have not been run from this workspace.
+
+Before release, test two independent browsers against a real engine: H.264 decoding, view-only input denial, exclusive control, clipboard permissions, high-DPI input, pause/resume, token expiry, end-session invalidation, gateway crash, and app shutdown during sharing. Test the complete share URL from a separate machine over HTTPS. Those manual scenarios, Safari compatibility, and real hardware streaming are not proven by build or fixture-based tests.

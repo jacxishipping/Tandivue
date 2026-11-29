@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env*
+!.env.example
+bin/
+obj/
+.npm-cache/
+dist/
+.dotnet/
+*.tsbuildinfo
