@@ -20,7 +20,7 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Enter the 8-character pairing code from the Windows app.' }, { status: 400 });
   }
 
-  const bridgeRaw = (process.env.PUBLIC_BRIDGE_URL || body.bridge || '').trim();
+  const bridgeRaw = (process.env['PUBLIC_BRIDGE_URL'] || body.bridge || '').trim();
   let bridge: string;
   try {
     bridge = configuredOrigin(bridgeRaw, 'Gateway URL');
@@ -28,10 +28,10 @@ export async function POST(request: Request) {
     return Response.json({ error: 'Gateway URL is not configured.' }, { status: 503 });
   }
 
-  const serviceKey = process.env.PAIRING_SERVICE_KEY;
+  const serviceKey = process.env['PAIRING_SERVICE_KEY'];
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (serviceKey) headers['X-Pairing-Service-Key'] = serviceKey;
-  else headers.Origin = process.env.WEB_ORIGIN || new URL(request.url).origin;
+  else headers.Origin = process.env['WEB_ORIGIN'] || new URL(request.url).origin;
 
   const gatewayResponse = await fetch(new URL('/pair', bridge), {
     method: 'POST',

@@ -38,6 +38,12 @@ sudo chown -R ubuntu:ubuntu /opt/tandivue
 cd /opt/tandivue
 npm ci
 npm --prefix web ci
+if [ -f /etc/tandivue/web.env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source /etc/tandivue/web.env
+  set +a
+fi
 NODE_OPTIONS=--max-old-space-size=768 npm --prefix web run build
 
 if [ ! -f /etc/tandivue/web.env ]; then
@@ -70,19 +76,57 @@ UNIT
 WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
 CERTBOT_EMAIL="${CERTBOT_EMAIL:-}"
 
+sudo mkdir -p /etc/nginx/snippets /etc/tandivue
+sudo cp /opt/tandivue/scripts/nginx/tandivue-security-headers.conf /etc/nginx/snippets/tandivue-security-headers.conf
+if [ -f /etc/tandivue/web.env ]; then
+  set -a
+  # shellcheck disable=SC1091
+  source /etc/tandivue/web.env
+  set +a
+  if [ -n "${DASHBOARD_AUTH_USER:-}" ] && [ -n "${DASHBOARD_AUTH_PASSWORD:-}" ]; then
+    hash=$(openssl passwd -apr1 "$DASHBOARD_AUTH_PASSWORD")
+    printf '%s:%s\n' "$DASHBOARD_AUTH_USER" "$hash" | sudo tee /etc/tandivue/dashboard.htpasswd >/dev/null
+    sudo chmod 640 /etc/tandivue/dashboard.htpasswd
+    sudo chown root:www-data /etc/tandivue/dashboard.htpasswd
+  fi
+fi
+
 sudo tee /etc/nginx/sites-available/tandivue >/dev/null <<NGINX
 server {
     listen 80;
     listen [::]:80;
     server_name ${WEB_DOMAIN};
 
-    location / {
+    include /etc/nginx/snippets/tandivue-security-headers.conf;
+
+    location = /api/health {
         proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host \$host;
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location /s/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+    }
+
+    location / {
+        auth_basic "Tandivue dashboard";
+        auth_basic_user_file /etc/tandivue/dashboard.htpasswd;
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto \$scheme;
+        proxy_set_header Authorization \$http_authorization;
     }
 }
 NGINX

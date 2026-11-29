@@ -51,6 +51,7 @@ server {
     listen [::]:80;
     server_name ${STREAM_DOMAIN};
     client_max_body_size 16k;
+    include /etc/nginx/snippets/tandivue-security-headers.conf;
 
     location = /health {
         proxy_pass http://127.0.0.1:8090;

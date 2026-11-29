@@ -2,7 +2,13 @@ import { createRemoteJWKSet, jwtVerify } from 'jose';
 
 export type DashboardSession = { subject: string; email?: string };
 
-const mode = (process.env.DASHBOARD_AUTH_MODE || 'off').toLowerCase();
+function readEnv(name: string) {
+  return process.env[name] || '';
+}
+
+function authMode() {
+  return readEnv('DASHBOARD_AUTH_MODE').toLowerCase() || 'off';
+}
 
 function safeEqual(a: string, b: string) {
   if (!a || !b || a.length !== b.length) return false;
@@ -14,8 +20,8 @@ function safeEqual(a: string, b: string) {
 function basicSession(request: Request): DashboardSession | null {
   const header = request.headers.get('authorization');
   if (!header?.startsWith('Basic ')) return null;
-  const user = process.env.DASHBOARD_AUTH_USER;
-  const pass = process.env.DASHBOARD_AUTH_PASSWORD;
+  const user = readEnv('DASHBOARD_AUTH_USER');
+  const pass = readEnv('DASHBOARD_AUTH_PASSWORD');
   if (!user || !pass) return null;
   let decoded: string;
   try {
@@ -34,9 +40,9 @@ function basicSession(request: Request): DashboardSession | null {
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
 async function jwtSession(request: Request): Promise<DashboardSession | null> {
-  const jwksUrl = process.env.OIDC_JWKS_URL;
-  const issuer = process.env.OIDC_ISSUER;
-  const audience = process.env.OIDC_AUDIENCE;
+  const jwksUrl = readEnv('OIDC_JWKS_URL');
+  const issuer = readEnv('OIDC_ISSUER');
+  const audience = readEnv('OIDC_AUDIENCE');
   if (!jwksUrl || !issuer) return null;
   const cookieSession = request.headers.get('cookie')?.split(';').map((p) => p.trim()).find((p) => p.startsWith('tandivue_session='))?.split('=').slice(1).join('=');
   const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') || cookieSession;
@@ -57,13 +63,14 @@ async function jwtSession(request: Request): Promise<DashboardSession | null> {
 }
 
 function trustedHeaderSession(request: Request): DashboardSession | null {
-  const headerName = process.env.DASHBOARD_AUTH_TRUSTED_HEADER || 'x-forwarded-email';
+  const headerName = readEnv('DASHBOARD_AUTH_TRUSTED_HEADER') || 'x-forwarded-email';
   const value = request.headers.get(headerName);
   if (!value?.trim()) return null;
   return { subject: value.trim(), email: value.trim() };
 }
 
 export async function requireDashboardSession(request: Request): Promise<DashboardSession | null> {
+  const mode = authMode();
   if (mode === 'off') return { subject: 'anonymous' };
   if (mode === 'basic') return basicSession(request);
   if (mode === 'jwt') return jwtSession(request);
@@ -72,5 +79,5 @@ export async function requireDashboardSession(request: Request): Promise<Dashboa
 }
 
 export function dashboardAuthEnabled() {
-  return mode !== 'off';
+  return authMode() !== 'off';
 }

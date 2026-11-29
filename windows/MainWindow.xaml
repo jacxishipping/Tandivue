@@ -57,7 +57,7 @@
                         <TextBlock
                             x:Name="PairingHint"
                             Style="{StaticResource HintTextStyle}"
-                            Text="Use this code on the web dashboard (Connection settings), or open the dashboard link below." />
+                            Text="Use this code on the web dashboard, or open the dashboard link below. Anyone with the code can connect to this desktop until it expires." />
                         <TextBox
                             x:Name="PairingCode"
                             AutomationProperties.AutomationId="PairingCode"
