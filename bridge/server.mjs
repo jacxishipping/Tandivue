@@ -5,6 +5,8 @@ import {secret,equal,bearer,isExpired,canStream,relayCloseCode} from './policy.m
 import {configuredOrigin} from './origin.mjs';
 import {AGENT_PATH,parseStreamFrame,rpc,streamFrame} from './agent-wire.mjs';
 import {normalizePairingCode,pairingCodesMatch} from './pairing.mjs';
+import {securityLog,hashForAudit} from './security-log.mjs';
+import {pairingServiceKey,agentRegistrationSecret} from './security-headers.mjs';
 
 export async function createGateway(env=process.env, dependencies={}) {
 const {WebSocketServer,WebSocket}=dependencies.ws||await import('ws');
@@ -21,9 +23,20 @@ const agents=new Map();
 const pairings=new Map();
 const pairAttempts=new Map();
 const pairingTtl=Number(env.PAIRING_TTL_MS||900000);
+const pairingService=env.PAIRING_SERVICE_KEY||'';
+const agentRegistration=env.AGENT_REGISTRATION_SECRET||'';
+const gatewayTenant=env.GATEWAY_TENANT_ID||'';
+const hostPostAttempts=new Map();
 function clearPairingsFor(token){for(const [code,entry] of pairings)if(entry.token===token)pairings.delete(code);}
 function agentReady(token){const a=agents.get(token);return a?.ws?.readyState===1;}
-function pairAllowed(req){const ip=req.headers['x-forwarded-for']?.split(',')[0]?.trim()||req.socket.remoteAddress||'';const slot=pairAttempts.get(ip)||{count:0,reset:now()+60000};if(now()>slot.reset){slot.count=0;slot.reset=now()+60000;}slot.count++;pairAttempts.set(ip,slot);return slot.count<=24;}
+function clientIp(req){return req.headers['x-forwarded-for']?.split(',')[0]?.trim()||req.socket.remoteAddress||'';}
+function rateBucket(map,key,limit,windowMs){const slot=map.get(key)||{count:0,reset:now()+windowMs};if(now()>slot.reset){slot.count=0;slot.reset=now()+windowMs;}slot.count++;map.set(key,slot);return slot.count<=limit;}
+function pairAllowed(req){return rateBucket(pairAttempts,clientIp(req),24,60000);}
+function hostPostAllowed(token){return rateBucket(hostPostAttempts,token,120,60000);}
+function pairingAuthorized(req){
+ if(pairingService)return equal(pairingService,pairingServiceKey(req.headers));
+ return !!req.headers.origin;
+}
 function hostAuthorized(header){const t=bearer(header);if(!t)return false;if(edge)return agentReady(t)&&equal(t,agents.get(t).token);return equal(t,admin);}
 async function engineCapabilities(header){if(!edge)return client.capabilities();const t=bearer(header);if(!agentReady(t))throw Object.assign(new Error('Windows host is not connected. Start sharing on your PC.'),{status:503});await rpc(agents.get(t).ws,'capabilities');}
 function routeAgentBinary(token,data){const frame=parseStreamFrame(data);if(!frame)return;for(const p of peers.values()){if(p.hostToken===token&&p.id===frame.peerId&&p.socket.readyState===1){if(p.socket.bufferedAmount>8*1024*1024)p.socket.close(1013,'Slow connection');else p.socket.send(frame.payload,{binary:true});}}}
@@ -34,9 +47,12 @@ function attachAgent(token,ws){
   const text=Buffer.isBuffer(data)?data.toString('utf8'):String(data);
   try{
    const msg=JSON.parse(text);
-   if(msg.op==='register'&&msg.pairingCode){
-    const code=normalizePairingCode(msg.pairingCode);
-    if(code.length===8){clearPairingsFor(token);pairings.set(code,{token,expires:now()+pairingTtl});}
+   if(msg.op==='register'){
+    if(gatewayTenant){const tid=typeof msg.tenantId==='string'?msg.tenantId:'';if(!equal(tid,gatewayTenant)){securityLog('agent_reject',{reason:'tenant_mismatch',token:hashForAudit(token)});ws.close(4003,'Tenant rejected');return;}}
+    if(msg.pairingCode){
+     const code=normalizePairingCode(msg.pairingCode);
+     if(code.length===8){clearPairingsFor(token);pairings.set(code,{token,expires:now()+pairingTtl});securityLog('pairing_registered',{token:hashForAudit(token),code:hashForAudit(code)});}
+    }
    }
   }catch{/* ignore */}});
  ws.on('close',()=>{clearPairingsFor(token);agents.delete(token);if(session?.hostToken===token){disconnect(4004,'Host disconnected');session=null;}});
@@ -64,19 +80,53 @@ async function openEngineStream(peerId,control,hostToken){
  await rpc(agents.get(hostToken).ws,'openStream',{peerId,control});
  return {readyState:1,close(){rpc(agents.get(hostToken).ws,'closeStream',{peerId}).catch(()=>{});}};
 }
+const startedAt=now();
+function operationalMetrics(){
+ let agentsConnected=0;
+ for(const a of agents.values())if(a?.ws?.readyState===1)agentsConnected++;
+ return {
+  uptimeSec:Math.floor((now()-startedAt)/1000),
+  agentsConnected,
+  pairingSlots:pairings.size,
+  streamPeers:peers.size,
+  sessionActive:!!session,
+  sessionPaused:!!session?.paused,
+  edge,
+ };
+}
 const server=http.createServer(async(req,res)=>{
- res.setHeader('Cache-Control','no-store');res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
+ res.setHeader('Cache-Control','no-store');
+ const send=(status,data)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
+ let url;try{url=new URL(req.url,'http://localhost');}catch{return send(400,{error:'Invalid request URL'});}
+ if(req.method==='GET'&&url.pathname==='/health'){
+  return send(200,{service:'tandivue-gateway',status:'ok',role:edge?'edge':'local',uptimeSec:Math.floor(process.uptime()),node:process.version});
+ }
+ if(req.method==='GET'&&url.pathname==='/ready'){
+  prune();
+  return send(200,{ready:true,...operationalMetrics()});
+ }
+ if(req.method==='GET'&&url.pathname==='/metrics'){
+  const metricsToken=env.METRICS_TOKEN;
+  if(metricsToken){
+   const provided=bearer(req.headers.authorization)||(typeof req.headers['x-metrics-token']==='string'?req.headers['x-metrics-token']:'');
+   if(!provided||!equal(provided,metricsToken))return send(403,{error:'Forbidden'});
+  }
+  prune();
+  return send(200,{ts:new Date().toISOString(),...operationalMetrics()});
+ }
+ res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller');res.setHeader('Access-Control-Allow-Methods','GET, POST, OPTIONS');
  if(req.headers.origin&&req.headers.origin!==origin){res.writeHead(403).end();return;}
  if(req.headers.origin===origin&&req.headers['access-control-request-private-network']==='true'){res.setHeader('Access-Control-Allow-Private-Network','true');}
  if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
  prune();
  const host=hostAuthorized(req.headers.authorization);
- const send=(status,data)=>res.writeHead(status,{'Content-Type':'application/json'}).end(JSON.stringify(data));
- let url;try{url=new URL(req.url,'http://localhost');}catch{return send(400,{error:'Invalid request URL'});}
  try{
  if(url.pathname==='/host'&&host){
  if(!['GET','POST'].includes(req.method))return send(405,{error:'Method not allowed'});
- if(req.method==='POST'){const b=await body(req);
+ if(req.method==='POST'){
+  const hostToken=bearer(req.headers.authorization)||'';
+  if(!hostPostAllowed(hostToken)){securityLog('host_rate_limit',{token:hashForAudit(hostToken)});return send(429,{error:'Too many host commands. Wait a minute and try again.'});}
+  const b=await body(req);
  const command=hostCommands.then(async()=>{
  prune();
  const invalid=message=>Object.assign(new Error(message),{status:400});
@@ -113,16 +163,20 @@ const server=http.createServer(async(req,res)=>{
  return send(200,{ok:true});
  }
  if(url.pathname==='/pair'&&req.method==='POST'&&edge){
-  if(!req.headers.origin)return send(403,{error:'Forbidden'});
-  if(!pairAllowed(req))return send(429,{error:'Too many pairing attempts. Wait a minute and try again.'});
+  const ip=clientIp(req);
+  if(!pairingAuthorized(req)){securityLog('pair_fail',{reason:'unauthorized_caller',ip:hashForAudit(ip)});return send(403,{error:'Forbidden'});}
+  if(req.headers.origin&&req.headers.origin!==origin){securityLog('pair_fail',{reason:'origin',ip:hashForAudit(ip)});return send(403,{error:'Forbidden'});}
+  if(!pairAllowed(req)){securityLog('pair_fail',{reason:'rate_limit',ip:hashForAudit(ip)});return send(429,{error:'Too many pairing attempts. Wait a minute and try again.'});}
   const b=await body(req);
   const code=normalizePairingCode(b.code||'');
-  if(code.length!==8)return send(400,{error:'Enter the 8-character code from the Windows app'});
-  let matched=null;
+  if(code.length!==8){securityLog('pair_fail',{reason:'invalid_code',ip:hashForAudit(ip)});return send(400,{error:'Enter the 8-character code from the Windows app'});}
+  let matched=null,matchedKey=null;
   for(const [stored,entry] of pairings){
-   if(pairingCodesMatch(stored,code)&&entry.expires>now()&&agentReady(entry.token)){matched=entry;break;}
+   if(pairingCodesMatch(stored,code)&&entry.expires>now()&&agentReady(entry.token)){matched=entry;matchedKey=stored;break;}
   }
-  if(!matched)return send(404,{error:'Code invalid or expired. Start sharing on Windows and try again.'});
+  if(!matched){securityLog('pair_fail',{reason:'not_found',ip:hashForAudit(ip),code:hashForAudit(code)});return send(404,{error:'Code invalid or expired. Start sharing on Windows and try again.'});}
+  pairings.delete(matchedKey);
+  securityLog('pair_success',{ip:hashForAudit(ip),token:hashForAudit(matched.token)});
   return send(200,{endpoint,hostKey:matched.token});
  }
  return send(403,{error:'Unauthorized'});
@@ -134,8 +188,9 @@ server.on('upgrade',async(req,socket,head)=>{
  const protocols=(req.headers['sec-websocket-protocol']||'').split(',').map(v=>v.trim());
  if(edge&&u.pathname===AGENT_PATH){
   const token=protocols.find(p=>p.startsWith('bearer.'))?.slice(7);
-  if(!protocols.includes('nsl1')||!token||token.length<32){socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
-  wss.handleUpgrade(req,socket,head,ws=>attachAgent(token,ws));
+  if(!protocols.includes('nsl1')||!token||token.length<32){securityLog('agent_reject',{reason:'protocol',token:hashForAudit(token||'')});socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
+  if(agentRegistration&&!equal(agentRegistration,agentRegistrationSecret(req.headers))){securityLog('agent_reject',{reason:'registration_secret',token:hashForAudit(token)});socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
+  wss.handleUpgrade(req,socket,head,ws=>{securityLog('agent_connect',{token:hashForAudit(token)});attachAgent(token,ws);});
   return;
  }
  prune();

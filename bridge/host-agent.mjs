@@ -64,12 +64,19 @@ async function handleRpc(ws, msg) {
 }
 
 const pairingCode = process.env.PAIRING_CODE || '';
+const agentRegistration = process.env.AGENT_REGISTRATION_SECRET || '';
+const gatewayTenant = process.env.GATEWAY_TENANT_ID || '';
 
 function connect() {
   const protocols = ['nsl1', `bearer.${token}`];
-  const ws = new WebSocket(gatewayWsUrl(), protocols);
+  const headers = {};
+  if (agentRegistration) headers['X-Agent-Registration-Secret'] = agentRegistration;
+  const ws = new WebSocket(gatewayWsUrl(), protocols, Object.keys(headers).length ? { headers } : undefined);
   ws.on('open', () => {
-    if (pairingCode) ws.send(JSON.stringify({ op: 'register', pairingCode }));
+    const register = { op: 'register' };
+    if (gatewayTenant) register.tenantId = gatewayTenant;
+    if (pairingCode) register.pairingCode = pairingCode;
+    if (pairingCode || gatewayTenant) ws.send(JSON.stringify(register));
   });
   ws.on('message', async (raw, binary) => {
     if (binary) {

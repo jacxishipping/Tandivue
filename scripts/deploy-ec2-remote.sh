@@ -21,6 +21,11 @@ fi
 node -v
 npm -v
 
+sudo mkdir -p /var/backups
+if [ -d /opt/tandivue ]; then
+  sudo tar czf "/var/backups/tandivue-$(date +%Y%m%d%H%M%S).tgz" -C /opt tandivue
+  sudo ls -1t /var/backups/tandivue-*.tgz 2>/dev/null | tail -n +6 | xargs -r sudo rm -f
+fi
 sudo rm -rf /opt/tandivue
 sudo mkdir -p /opt/tandivue
 sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue
@@ -31,6 +36,12 @@ npm ci
 npm --prefix web ci
 NODE_OPTIONS=--max-old-space-size=768 npm --prefix web run build
 
+if [ ! -f /etc/tandivue/web.env ]; then
+  sudo mkdir -p /etc/tandivue
+  sudo cp /opt/tandivue/scripts/web.env.example /etc/tandivue/web.env
+  sudo chmod 600 /etc/tandivue/web.env
+fi
+
 sudo tee /etc/systemd/system/tandivue-web.service >/dev/null <<'UNIT'
 [Unit]
 Description=Tandivue Next.js web
@@ -40,10 +51,13 @@ After=network.target
 Type=simple
 User=ubuntu
 WorkingDirectory=/opt/tandivue/web
+EnvironmentFile=-/etc/tandivue/web.env
 Environment=NODE_ENV=production
 ExecStart=/usr/bin/npx next start -p 3000 -H 127.0.0.1
 Restart=on-failure
 RestartSec=5
+StandardOutput=journal
+StandardError=journal
 
 [Install]
 WantedBy=multi-user.target
@@ -82,8 +96,17 @@ if [ -n "$CERTBOT_EMAIL" ] && getent hosts "$WEB_DOMAIN" | grep -q .; then
   sudo certbot --nginx -d "$WEB_DOMAIN" --non-interactive --agree-tos -m "$CERTBOT_EMAIL" --redirect || true
 fi
 curl -s -o /dev/null -w "local_http=%{http_code}\n" -H "Host: ${WEB_DOMAIN}" http://127.0.0.1/
+curl -sf http://127.0.0.1:3000/api/health | head -c 240
+echo
 systemctl is-active tandivue-web nginx
 
 WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
 STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
 bash /opt/tandivue/scripts/configure-ec2-gateway.sh
+curl -sf http://127.0.0.1:8090/health | head -c 240
+echo
+curl -sf http://127.0.0.1:8090/ready | head -c 240
+echo
+if [ "${INSTALL_MONITORING:-}" = "1" ] || [ "${INSTALL_MONITORING:-}" = "true" ]; then
+  sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
+fi

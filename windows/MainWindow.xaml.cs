@@ -223,6 +223,12 @@ public sealed partial class MainWindow : Window
             info.Environment["ENGINE_TOKEN"] = engine.Token;
             if (remoteGateway)
                 info.Environment["PAIRING_CODE"] = dashboardPairing;
+            var agentSecret = Environment.GetEnvironmentVariable("TANDIVUE_AGENT_REGISTRATION_SECRET");
+            if (!string.IsNullOrWhiteSpace(agentSecret))
+                info.Environment["AGENT_REGISTRATION_SECRET"] = agentSecret.Trim();
+            var tenantId = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_TENANT_ID");
+            if (!string.IsNullOrWhiteSpace(tenantId))
+                info.Environment["GATEWAY_TENANT_ID"] = tenantId.Trim();
             bridge = Process.Start(info) ?? throw new Exception("Cannot start the session gateway.");
             bridgeOutput = HostStartup.ReadTail(bridge.StandardOutput);
             bridgeError = HostStartup.ReadTail(bridge.StandardError);

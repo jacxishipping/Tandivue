@@ -83,6 +83,10 @@ If startup reports **Windows Desktop Duplication is unavailable**, no share sess
 
 On the web dashboard, enter the complete current host key and choose **Connect host**. Typing or changing settings no longer starts background requests. Only a successfully connected host is polled; changing credentials cancels pending requests and clears the old session. Commands do not overlap, stale responses cannot restore an old link, and missing/HTML/timed-out gateway responses have recovery messages. Host keys remain in memory in the current tab only.
 
+For **internet-facing SaaS** security (dashboard login, pairing BFF, agent enrollment, audit logs), see [docs/SECURITY-SAAS.md](docs/SECURITY-SAAS.md).
+
+For **operations** (health checks, deploy/rollback, backups, alerting), see [docs/OPS-TIER2.md](docs/OPS-TIER2.md).
+
 ## jacxilabs.com production layout
 
 | Host | Role | Points to |

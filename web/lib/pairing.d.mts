@@ -1,0 +1,1 @@
+export function normalizePairingCode(value: string): string;

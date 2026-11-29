@@ -4,7 +4,7 @@ import {useEffect,useRef,useState} from 'react';import {Monitor,ArrowUpRight,Lin
 type Session=HostSession;
 export default function Dashboard(){const [session,setSession]=useState<Session>({id:null,viewers:[]}),[endpoint,setEndpoint]=useState('https://streaming.jacxilabs.com'),[secret,setSecret]=useState(''),[pairing,setPairing]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false),[copied,setCopied]=useState(false),[tab,setTab]=useState('Overview'),[connected,setConnected]=useState(false);
 const client=useRef<ReturnType<typeof createHostClient>|null>(null),revision=useRef(0),commandPending=useRef(false),pollFailures=useRef(0),[toaster]=useState(()=>createToaster());
-if(!client.current)client.current=createHostClient();
+if(!client.current)client.current=createHostClient({pairUrl:'/api/pair'});
 function resetConnection(){revision.current++;client.current!.cancel();commandPending.current=false;pollFailures.current=0;setConnected(false);setSession({id:null,viewers:[]});setBusy(false);setCopied(false);setError('');}
 async function request(action?:string,control?:boolean,background=false){
  if(!connected&&action){setTab('Connection settings');return;}

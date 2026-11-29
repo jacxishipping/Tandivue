@@ -1,7 +1,8 @@
 import {configuredOrigin} from '../../bridge/origin.mjs';
 import {normalizePairingCode} from './pairing.mjs';
 
-export function createHostClient({fetch:send=globalThis.fetch,timeout=10000}={}){
+export function createHostClient({fetch:send=globalThis.fetch,timeout=10000,pairUrl}={}){
+ const pairOrigin=typeof globalThis.location!=='undefined'?globalThis.location.origin:'http://localhost:3000';
  let credentials=null,generation=0,active=null;
  const aborted=()=>new DOMException('The host connection changed.','AbortError');
  function cancel(){generation++;credentials=null;active?.controller.abort();active=null;}
@@ -50,10 +51,11 @@ export function createHostClient({fetch:send=globalThis.fetch,timeout=10000}={})
   const endpoint=configuredOrigin(bridgeEndpoint.trim());
   const normalized=normalizePairingCode(code);
   if(normalized.length!==8)throw Error('Enter the 8-character pairing code from the Windows app.');
-  const response=await send(new URL('/pair',endpoint),{
-   method:'POST',cache:'no-store',redirect:'error',
+  const target=pairUrl?new URL(pairUrl,pairOrigin):new URL('/pair',endpoint);
+  const response=await send(target,{
+   method:'POST',cache:'no-store',redirect:'error',credentials:pairUrl?'same-origin':undefined,
    headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({code:normalized})
+   body:JSON.stringify(pairUrl?{bridge:endpoint,code:normalized}:{code:normalized})
   });
   let data;
   try{data=await response.json();}catch{throw Error('The gateway did not return JSON. Check the gateway URL.');}

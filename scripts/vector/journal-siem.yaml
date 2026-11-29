@@ -1,0 +1,35 @@
+# Vector config: ship tandivue-gateway + tandivue-web journal lines to HTTP SIEM.
+# Place at /etc/vector/tandivue.yaml on the VPS.
+
+data_dir: /var/lib/vector
+
+sources:
+  tandivue_journal:
+    type: journald
+    include_units:
+      - tandivue-gateway.service
+      - tandivue-web.service
+
+transforms:
+  tandivue_parse:
+    type: remap
+    inputs: [tandivue_journal]
+    source: |
+      .message = string!(.message)
+      .service = .unit
+      .host = get_hostname!()
+
+sinks:
+  siem_http:
+    type: http
+    inputs: [tandivue_parse]
+    uri: "${SIEM_HTTP_ENDPOINT}"
+    method: post
+    encoding:
+      codec: json
+    request:
+      headers:
+        Authorization: "Bearer ${SIEM_HTTP_TOKEN}"
+        Content-Type: "application/json"
+    batch:
+      max_bytes: 1048576

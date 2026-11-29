@@ -1,0 +1,67 @@
+name: Deploy EC2
+
+on:
+  workflow_dispatch:
+    inputs:
+      install_monitoring:
+        description: Run install-ec2-monitoring.sh after deploy
+        type: boolean
+        default: true
+
+concurrency:
+  group: deploy-ec2
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Pack release tarball
+        run: bash ./scripts/pack-deploy-tarball.sh "$RUNNER_TEMP/tandivue-deploy.tgz"
+
+      - name: Upload tarball to EC2
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+        run: |
+          set -euo pipefail
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/ec2_key
+          chmod 600 ~/.ssh/ec2_key
+          scp -i ~/.ssh/ec2_key -o StrictHostKeyChecking=accept-new \
+            "$RUNNER_TEMP/tandivue-deploy.tgz" "${EC2_USER}@${EC2_HOST}:/tmp/tandivue-deploy.tgz"
+
+      - name: Run remote deploy
+        env:
+          EC2_HOST: ${{ secrets.EC2_HOST }}
+          EC2_USER: ${{ secrets.EC2_USER }}
+          EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
+          INSTALL_MONITORING: ${{ inputs.install_monitoring }}
+        run: |
+          set -euo pipefail
+          ssh -i ~/.ssh/ec2_key -o StrictHostKeyChecking=accept-new "${EC2_USER}@${EC2_HOST}" \
+            "INSTALL_MONITORING=${INSTALL_MONITORING}" bash -s <<'REMOTE'
+          set -euo pipefail
+          if [ -x /opt/tandivue/scripts/deploy-ec2-remote.sh ]; then
+            sudo bash /opt/tandivue/scripts/deploy-ec2-remote.sh
+          else
+            sudo mkdir -p /opt/tandivue
+            sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue
+            sudo chown -R ubuntu:ubuntu /opt/tandivue
+            sudo bash /opt/tandivue/scripts/deploy-ec2-remote.sh
+          fi
+          if [ "${INSTALL_MONITORING:-true}" = "true" ]; then
+            sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
+          fi
+          REMOTE
+
+      - name: Post-deploy smoke (external)
+        env:
+          WEB_DOMAIN: ${{ vars.WEB_DOMAIN || 'tandivue.jacxilabs.com' }}
+          STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN || 'streaming.jacxilabs.com' }}
+          METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
+        run: bash ./scripts/smoke-production.sh
