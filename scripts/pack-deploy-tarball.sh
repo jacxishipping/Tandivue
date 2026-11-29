@@ -18,6 +18,7 @@ tar czf "$OUT" \
   --exclude='./.agents' \
   --exclude='./.codex' \
   --exclude='./.impeccable' \
+  --exclude='./.npm-cache' \
   --exclude='**/*.tgz' \
   .
 

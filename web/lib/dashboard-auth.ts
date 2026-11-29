@@ -1,13 +1,14 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { timingSafeEqual } from 'node:crypto';
 
 export type DashboardSession = { subject: string; email?: string };
 
 const mode = (process.env.DASHBOARD_AUTH_MODE || 'off').toLowerCase();
 
 function safeEqual(a: string, b: string) {
-  if (!a || !b || Buffer.byteLength(a) !== Buffer.byteLength(b)) return false;
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b));
+  if (!a || !b || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
 }
 
 function basicSession(request: Request): DashboardSession | null {
