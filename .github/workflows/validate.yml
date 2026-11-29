@@ -11,6 +11,7 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: node --check bridge/server.mjs
+      - run: node --check bridge/host-agent.mjs
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -34,10 +35,22 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: ./scripts/node-runtime.test.ps1
-      - run: dotnet run --project tests/native/NativeChecks.csproj -- (Get-Command node -CommandType Application).Source
-      - run: dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
-      - run: dotnet publish windows/ScreenShare.Host.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o dist/windows-validation
+      - shell: pwsh
+        run: ./scripts/node-runtime.test.ps1
+      - shell: pwsh
+        run: dotnet run --project tests/native/NativeChecks.csproj -- ((Get-Command node -CommandType Application).Source)
+      - shell: pwsh
+        run: dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
+      - shell: pwsh
+        run: dotnet publish windows/ScreenShare.Host.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o dist/windows-validation
       - shell: pwsh
         run: |
           if (-not (Test-Path -LiteralPath dist/windows-validation/Tandivue.Host.pri)) { throw "Published WinUI resource index is missing." }
+      - shell: pwsh
+        name: Portable publish includes cloud gateway bridge
+        run: |
+          ./scripts/publish-windows.ps1 -Version 0.0.0-ci
+          $required = @('host-agent.mjs','agent-wire.mjs','pairing.mjs')
+          foreach ($file in $required) {
+            if (-not (Test-Path -LiteralPath "dist/tandivue-windows-x64/bridge/$file")) { throw "Missing bridge/$file in portable publish." }
+          }

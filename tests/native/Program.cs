@@ -43,10 +43,14 @@ Check(HostStartup.Failure("", "{\"error\":\"stderr error\"}", "failed") == "stde
 Check(HostStartup.Failure("", "Bearer private-value", "failed") == "Bearer [redacted]", "redact bearer credentials");
 var listener = new TcpListener(IPAddress.Loopback, 0);
 listener.Start();
-var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-Reject(() => HostStartup.RequireFreePort(port), "reject occupied port");
+var occupied = ((IPEndPoint)listener.LocalEndpoint).Port;
+Reject(() => HostStartup.RequireFreePort(occupied), "reject occupied port");
 listener.Stop();
-HostStartup.RequireFreePort(port);
+var freeListener = new TcpListener(IPAddress.Loopback, 0);
+freeListener.Start();
+var free = ((IPEndPoint)freeListener.LocalEndpoint).Port;
+freeListener.Stop();
+HostStartup.RequireFreePort(free);
 Check(true, "accept free port");
 var folder = Path.Combine(Path.GetTempPath(), "tandivue-native-checks-" + Guid.NewGuid().ToString("N"));
 var settingsPath = Path.Combine(folder, "connection.json");

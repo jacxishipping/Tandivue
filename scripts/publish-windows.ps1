@@ -11,8 +11,25 @@ $nodeBinary = (Get-Command node -CommandType Application -ErrorAction Stop).Sour
 $nodeVersion = (& $nodeBinary --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0) { throw 'Unable to run the installed Node.js runtime.' }
 Assert-NodeRuntimeVersion -Version $nodeVersion
-if (-not $NodeLicensePath) { $NodeLicensePath = Join-Path (Split-Path -Parent $nodeBinary) 'LICENSE' }
-if (-not (Test-Path -LiteralPath $NodeLicensePath -PathType Leaf)) {
+if ([string]::IsNullOrWhiteSpace($NodeLicensePath)) {
+    $nodeDir = Split-Path -Parent $nodeBinary
+    foreach ($candidate in @('LICENSE', 'LICENSE.txt', 'license')) {
+        $probe = Join-Path $nodeDir $candidate
+        if (Test-Path -LiteralPath $probe -PathType Leaf) { $NodeLicensePath = $probe; break }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($NodeLicensePath) -or -not (Test-Path -LiteralPath $NodeLicensePath -PathType Leaf)) {
+    $version = (& $nodeBinary --version | Out-String).Trim().TrimStart('v')
+    $tempLicense = Join-Path $env:TEMP "tandivue-node-license-$version.txt"
+    foreach ($tag in @("v$version", "v$($version.Split('.')[0]).x", 'main')) {
+        $url = "https://raw.githubusercontent.com/nodejs/node/$tag/LICENSE"
+        try {
+            Invoke-WebRequest -Uri $url -OutFile $tempLicense -UseBasicParsing
+            if ((Get-Item -LiteralPath $tempLicense).Length -gt 0) { $NodeLicensePath = $tempLicense; break }
+        } catch { }
+    }
+}
+if ([string]::IsNullOrWhiteSpace($NodeLicensePath) -or -not (Test-Path -LiteralPath $NodeLicensePath -PathType Leaf)) {
     throw 'Node LICENSE missing. Supply its matching license with -NodeLicensePath before distributing the bundled runtime.'
 }
 $nodeLicense = (Resolve-Path -LiteralPath $NodeLicensePath).Path
