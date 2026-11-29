@@ -1,8 +1,8 @@
 ﻿'use client';
 import {configuredOrigin} from '../../bridge/origin.mjs';
 import {useEffect,useRef,useState} from 'react';
-import {parseMessage,encodeAck,encodeInput,HID_KEYS,h264Codec,type InputEvent} from 'screen-relay/protocol';
-import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../lib/stream-input.mjs';
+import {parseMessage,encodeAck,HID_KEYS,h264Codec,type InputEvent} from 'screen-relay/protocol';
+import {classifyClose,createInputState,createWheelAccumulator,encodeStreamInput,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../lib/stream-input.mjs';
 import {SessionTools} from './session-tools';
 import sessionStyles from './session-tools.module.css';
 import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,ProgressTrack} from '@ui-sdk/react/progress';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
@@ -10,7 +10,7 @@ type Props={endpoint:string;token:string;id:string;control?:boolean;onControlSta
 export function Stream({endpoint,token,id,control=false,onControlState,onControlEnded}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const recorder=useRef<MediaRecorder|null>(null),recordingStream=useRef<MediaStream|null>(null),recordingChunks=useRef<Blob[]>([]),recordingBytes=useRef(0),recordingLimitExceeded=useRef(false),recordingUrl=useRef<string|null>(null),recordingUnmounted=useRef(false);
- const generation=useRef(0),sequence=useRef(0),credential=useRef('');
+ const generation=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
  const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[toaster]=useState(()=>createToaster());
  const retries=useRef(0);
@@ -89,10 +89,10 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
  function inputReady(){return !!(control&&generation.current&&socket.current?.readyState===WebSocket.OPEN);}
  function sendInput(event:InputEvent|null){
   if(!event||!inputReady())return;
-  socket.current?.send(new Uint8Array(encodeInput(event,generation.current,++sequence.current)).buffer);
+  socket.current?.send(new Uint8Array(encodeStreamInput(event,generation.current)).buffer);
  }
  useEffect(()=>{
-  generation.current=0;sequence.current=0;credential.current='';
+  generation.current=0;credential.current='';
   inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
   setStatus('Connecting to desktop...');
   if(!('VideoDecoder' in window)){setStatus('H.264 decoding is unavailable. Open this link in current Chrome or Edge.');return;}
@@ -123,6 +123,7 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
     const m=parseMessage(e.data);
     if(m.type==='controlReady'){generation.current=m.generation;if(control)onControlState?.(true);return;}
     if(m.type!=='frame')return;
+    if(control&&generation.current!==m.generation){generation.current=m.generation;onControlState?.(true);}
     if(configured!==m.generation){
      if(!m.keyframe){ack(m.generation,m.sequence,receivedAt);return;}
      ackPending();decoder.reset();decoder.configure({codec:h264Codec(m.data),optimizeForLatency:true});configured=m.generation;
@@ -151,7 +152,7 @@ export function Stream({endpoint,token,id,control=false,onControlState,onControl
   ws.onerror=()=>{};
   const release=()=>{
    const reset=inputState.current.releaseAll();wheel.current.reset();
-   if(control&&generation.current&&ws.readyState===WebSocket.OPEN)ws.send(new Uint8Array(encodeInput(reset,generation.current,++sequence.current)).buffer);
+   if(control&&generation.current&&ws.readyState===WebSocket.OPEN)ws.send(new Uint8Array(encodeStreamInput(reset,generation.current)).buffer);
   };
   const hidden=()=>{if(document.hidden)release();};
   const onWheel=(e:WheelEvent)=>{

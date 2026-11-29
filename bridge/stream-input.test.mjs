@@ -1,7 +1,14 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {encodeInput,HID_KEYS} from 'screen-relay/protocol';
-import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../web/lib/stream-input.mjs';
+import {classifyClose,createInputState,createWheelAccumulator,encodeStreamInput,mouseButton,normalizePoint,parseCredentialMessage,viewerWaitMs} from '../web/lib/stream-input.mjs';
+
+test('stream input uses the zero sequence required by screen-relay take streams',()=>{
+ const message=encodeStreamInput({type:'pointerMove',x:0.25,y:0.75},7);
+ assert.equal(new DataView(message.buffer).getUint8(5),3);
+ assert.equal(new DataView(message.buffer).getUint32(8),7);
+ assert.equal(new DataView(message.buffer).getUint32(12),0);
+});
 
 test('mouseButton maps only primary, middle, and secondary buttons',()=>{
  assert.equal(mouseButton(0),1);

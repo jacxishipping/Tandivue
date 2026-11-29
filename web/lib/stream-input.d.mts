@@ -29,6 +29,7 @@ export interface InputState {
   releaseAll(): InputEvent;
 }
 
+export function encodeStreamInput(event: InputEvent, generation: number): Uint8Array;
 export function mouseButton(button: number): 1 | 2 | 3 | null;
 export function normalizePoint(clientX: number, clientY: number, rect: {left: number; top: number; width: number; height: number} | null | undefined): Point | null;
 export function parseCredentialMessage(text: string): string | null;

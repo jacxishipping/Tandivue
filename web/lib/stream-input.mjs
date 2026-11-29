@@ -1,6 +1,13 @@
+import {encodeInput} from 'screen-relay/protocol';
+
 const BUTTON_MAP={0:1,1:2,2:3};
 const WHEEL_LINES_PER_NOTCH=3;
 const WHEEL_PIXELS_PER_NOTCH=100;
+
+export function encodeStreamInput(event,generation){
+ // Stream-owned input uses sequence zero; numbered replies belong to /control.
+ return encodeInput(event,generation,0);
+}
 
 export function mouseButton(button){
  return Object.hasOwn(BUTTON_MAP,button)?BUTTON_MAP[button]:null;
