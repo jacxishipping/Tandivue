@@ -68,10 +68,14 @@ sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
 
 | Component | Schedule |
 |-----------|----------|
-| `tandivue-uptime-probe` | Every **2 minutes** (`/etc/cron.d/tandivue-monitoring`) |
+| `tandivue-uptime-probe` | Every **2 minutes**. HTTPS health plus `tandivue-web`, `tandivue-gateway`, and nginx active |
+| `tandivue-journal-to-slack` | Every **2 minutes**. New `pair_fail`, `agent_reject`, and `host_rate_limit` lines go to `ALERT_WEBHOOK_URL` |
 | `tandivue-check-cert-expiry` | Daily 06:15 UTC; warns within **30 days** |
+| `tandivue-backup-config` | Daily 06:45 UTC. `/etc/tandivue` and Let's Encrypt keys, mode 600, newest 7 archives |
 | UptimeRobot (external) | See [scripts/monitoring/uptimerobot.md](../scripts/monitoring/uptimerobot.md) |
 | GitHub `uptime-smoke.yml` | Every **5 minutes** (external vantage; not a substitute for 2-minute checks) |
+
+Slack is the on-call channel when `ALERT_WEBHOOK_URL` is set. A separate HTTP collector is optional.
 
 ### Journal → SIEM
 
@@ -115,7 +119,7 @@ For zero-downtime you need a second instance + load balancer — not required fo
 | `METRICS_TOKEN` | Optional smoke check |
 | `vars.WEB_DOMAIN` / `vars.STREAM_DOMAIN` | Override defaults |
 
-Create a **production** environment in GitHub, add secrets, run **Deploy EC2** → `workflow_dispatch`.
+Add those as repository secrets, then run **Deploy EC2** → `workflow_dispatch`. Repository secrets are visible to this workflow. An environment named `production` is not required.
 
 **From laptop**:
 

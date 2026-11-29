@@ -15,7 +15,6 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
-    environment: production
     steps:
       - uses: actions/checkout@v4
 
@@ -61,7 +60,10 @@ jobs:
 
       - name: Post-deploy smoke (external)
         env:
-          WEB_DOMAIN: ${{ vars.WEB_DOMAIN || 'tandivue.jacxilabs.com' }}
-          STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN || 'streaming.jacxilabs.com' }}
+          WEB_DOMAIN: ${{ vars.WEB_DOMAIN }}
+          STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN }}
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
-        run: bash ./scripts/smoke-production.sh
+        run: |
+          export WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
+          export STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+          bash ./scripts/smoke-production.sh

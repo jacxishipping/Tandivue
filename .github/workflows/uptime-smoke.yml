@@ -10,10 +10,13 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     env:
-      WEB_DOMAIN: ${{ vars.WEB_DOMAIN || 'tandivue.jacxilabs.com' }}
-      STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN || 'streaming.jacxilabs.com' }}
+      WEB_DOMAIN: ${{ vars.WEB_DOMAIN }}
+      STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN }}
       METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - name: External health checks
-        run: bash ./scripts/smoke-production.sh
+        run: |
+          export WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
+          export STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+          bash ./scripts/smoke-production.sh

@@ -30,6 +30,18 @@ probe() {
 probe "web" "https://${WEB_DOMAIN}/api/health" "${WEB_DOMAIN}:443:127.0.0.1"
 probe "gateway" "https://${STREAM_DOMAIN}/health" "${STREAM_DOMAIN}:443:127.0.0.1"
 
+if command -v systemctl >/dev/null 2>&1; then
+  for unit in tandivue-web tandivue-gateway nginx; do
+    if systemctl cat "$unit" >/dev/null 2>&1; then
+      state=$(systemctl is-active "$unit" 2>/dev/null || true)
+      if [ "$state" != "active" ]; then
+        fail=1
+        msgs+=("$unit is ${state:-unknown}")
+      fi
+    fi
+  done
+fi
+
 if [ "$fail" -eq 0 ]; then
   exit 0
 fi

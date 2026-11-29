@@ -23,6 +23,13 @@ check() {
 }
 
 check "web health" "https://${WEB_DOMAIN}/api/health"
+echo -n "CHECK dashboard auth ... "
+dash=$(curl -sS -o /dev/null -w "%{http_code}" "https://${WEB_DOMAIN}/")
+if [ "$dash" != "401" ]; then
+  echo "FAIL (HTTP $dash, expected 401)"
+  exit 1
+fi
+echo "OK"
 check "gateway health" "https://${STREAM_DOMAIN}/health"
 check "gateway ready" "https://${STREAM_DOMAIN}/ready"
 if [ -n "$METRICS_TOKEN" ]; then
