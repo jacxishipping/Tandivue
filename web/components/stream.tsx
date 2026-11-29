@@ -2,16 +2,25 @@
 import {configuredOrigin} from '../../bridge/origin.mjs';
 import {useEffect,useRef,useState} from 'react';
 import {parseMessage,encodeAck,encodeInput,HID_KEYS,h264Codec,type InputEvent} from 'screen-relay/protocol';
+import {classifyClose,createInputState,createWheelAccumulator,mouseButton,normalizePoint,parseCredentialMessage} from '../lib/stream-input.mjs';
 import {Button} from './ui';
-type Props={endpoint:string;token:string;id:string;control?:boolean;onControlEnded?:()=>void};
-export function Stream({endpoint,token,id,control=false,onControlEnded}:Props){
+type Props={endpoint:string;token:string;id:string;control?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void};
+export function Stream({endpoint,token,id,control=false,onControlState,onControlEnded}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const generation=useRef(0),sequence=useRef(0),credential=useRef('');
+ const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
  const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[clipboardError,setClipboardError]=useState('');
+ function sendInput(event:InputEvent|null){
+  if(event&&control&&generation.current&&socket.current?.readyState===WebSocket.OPEN){
+   socket.current.send(new Uint8Array(encodeInput(event,generation.current,++sequence.current)).buffer);
+  }
+ }
  useEffect(()=>{
-  generation.current=0;sequence.current=0;credential.current='';setStatus('Connecting to desktop...');
+  generation.current=0;sequence.current=0;credential.current='';
+  inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
+  setStatus('Connecting to desktop...');
   if(!('VideoDecoder' in window)){setStatus('H.264 decoding is unavailable. Open this link in current Chrome or Edge.');return;}
-  let disposed=false,configured=0,failed=false;
+  let disposed=false,configured=0,failed=false,opened=false;
   const pending=new Map<number,{generation:number;sequence:number}>();
   let safeEndpoint;try{safeEndpoint=configuredOrigin(endpoint);}catch(error){setStatus((error as Error).message);return;}
   const url=new URL(`/s/${id}`,safeEndpoint);url.protocol=url.protocol==='https:'?'wss:':'ws:';
@@ -25,11 +34,16 @@ export function Stream({endpoint,token,id,control=false,onControlEnded}:Props){
     finally{frame.close();}
    },error:()=>fail('Video decoding failed. Reconnect to try again.')
   });
+  ws.onopen=()=>{opened=true;};
   ws.onmessage=e=>{
    try{
-    if(typeof e.data==='string'){credential.current=JSON.parse(e.data).credential;return;}
+    if(typeof e.data==='string'){
+     const parsed=parseCredentialMessage(e.data);
+     if(parsed)credential.current=parsed;
+     return;
+    }
     const m=parseMessage(e.data);
-    if(m.type==='controlReady'){generation.current=m.generation;return;}
+    if(m.type==='controlReady'){generation.current=m.generation;if(control)onControlState?.(true);return;}
     if(m.type!=='frame')return;
     if(configured!==m.generation){
      if(!m.keyframe){ack(m.generation,m.sequence);return;}
@@ -37,19 +51,47 @@ export function Stream({endpoint,token,id,control=false,onControlEnded}:Props){
     }
     // ACK only decoded frames so engine backpressure includes browser decoding time.
     if(decoder.decodeQueueSize>12){fail('This browser cannot decode the stream fast enough. Lower the host frame rate and reconnect.');return;}
+    if(pending.size>64)pending.clear();
     pending.set(m.timestamp,{generation:m.generation,sequence:m.sequence});
     decoder.decode(new EncodedVideoChunk({type:m.keyframe?'key':'delta',timestamp:m.timestamp,data:new Uint8Array(m.data)}));
    }catch{fail('Invalid stream data. Reconnect to try again.');}
   };
-  ws.onclose=()=>{if(!disposed){generation.current=0;if(!failed)setStatus('Connection closed. Sharing may be paused or expired.');if(control)onControlEnded?.();}};
+  ws.onclose=e=>{
+   if(disposed)return;
+   generation.current=0;inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
+   const closed=classifyClose(e.code,opened,control);
+   if(closed.reconnectViewOnly){onControlEnded?.(closed.message);return;}
+   if(!failed)setStatus(closed.message);
+  };
   ws.onerror=()=>{failed=true;setStatus('Cannot reach the host. Check the share link and host connection.');};
-  const release=()=>{if(control&&generation.current&&ws.readyState===WebSocket.OPEN)ws.send(new Uint8Array(encodeInput({type:'releaseAll'},generation.current,++sequence.current)).buffer);};
+  const release=()=>{
+   const reset=inputState.current.releaseAll();wheel.current.reset();
+   if(control&&generation.current&&ws.readyState===WebSocket.OPEN)ws.send(new Uint8Array(encodeInput(reset,generation.current,++sequence.current)).buffer);
+  };
   const hidden=()=>{if(document.hidden)release();};
+  const onWheel=(e:WheelEvent)=>{
+   if(!control)return;
+   e.preventDefault();
+   const pt=normalizePoint(e.clientX,e.clientY,canvas.current?.getBoundingClientRect());
+   if(!pt)return;
+   for(const step of wheel.current.consume(e))sendInput(inputState.current.wheel(step.axis,step.delta,pt));
+  };
+  const target=canvas.current;
+  target?.addEventListener('wheel',onWheel,{passive:false});
   window.addEventListener('blur',release);document.addEventListener('visibilitychange',hidden);
-  return()=>{disposed=true;release();window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);ws.close();if(decoder.state!=='closed')decoder.close();credential.current='';generation.current=0;};
- },[endpoint,token,id,control,retry,onControlEnded]);
- function input(event:InputEvent){if(control&&generation.current&&socket.current?.readyState===WebSocket.OPEN)socket.current.send(new Uint8Array(encodeInput(event,generation.current,++sequence.current)).buffer);}
- function point(e:React.MouseEvent){const r=e.currentTarget.getBoundingClientRect();return {x:Math.min(1,Math.max(0,(e.clientX-r.left)/r.width)),y:Math.min(1,Math.max(0,(e.clientY-r.top)/r.height))};}
- async function clipboard(read:boolean){setClipboardError('');try{const r=await fetch(new URL('/clipboard',configuredOrigin(endpoint)),{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Controller':credential.current},body:JSON.stringify(read?{read:true}:{text:await navigator.clipboard.readText()})});if(!r.ok)throw Error('Clipboard permission denied');if(read)await navigator.clipboard.writeText((await r.json()).text);}catch(e){setClipboardError((e as Error).message);}}
- return <div className="stream-wrap"><canvas ref={canvas} tabIndex={0} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>input({type:'pointerMove',...point(e)})} onPointerDown={e=>{e.currentTarget.focus();e.currentTarget.setPointerCapture(e.pointerId);input({type:'buttonDown',button:([1,2,3][e.button]||1) as 1|2|3,...point(e)});}} onPointerUp={e=>input({type:'buttonUp',button:([1,2,3][e.button]||1) as 1|2|3,...point(e)})} onPointerCancel={()=>input({type:'releaseAll'})} onWheel={e=>{if(!control)return;e.preventDefault();input({type:'wheel',axis:Math.abs(e.deltaX)>Math.abs(e.deltaY)?'horizontal':'vertical',delta:(Math.abs(e.deltaX)>Math.abs(e.deltaY)?e.deltaX:e.deltaY)>0?-120:120,...point(e)});}} onKeyDown={e=>{if(control&&HID_KEYS[e.code]){e.preventDefault();input({type:'keyDown',key:HID_KEYS[e.code]});}}} onKeyUp={e=>{if(control&&HID_KEYS[e.code]){e.preventDefault();input({type:'keyUp',key:HID_KEYS[e.code]});}}} onBlur={()=>input({type:'releaseAll'})}/>{status&&<div className="stream-message"><p>{status}</p><Button onClick={()=>setRetry(v=>v+1)}>Reconnect</Button></div>}{control&&<div className="clipboard"><Button onClick={()=>clipboard(false)}>Send clipboard</Button><Button onClick={()=>clipboard(true)}>Copy remote clipboard</Button>{clipboardError&&<span role="alert">{clipboardError}</span>}</div>}</div>
+  return()=>{disposed=true;release();onControlState?.(false);target?.removeEventListener('wheel',onWheel);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);ws.close();if(decoder.state!=='closed')decoder.close();credential.current='';generation.current=0;};
+ },[endpoint,token,id,control,retry,onControlState,onControlEnded]);
+ async function clipboard(read:boolean){
+  setClipboardError('');
+  try{
+   const r=await fetch(new URL('/clipboard',configuredOrigin(endpoint)),{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Controller':credential.current},body:JSON.stringify(read?{read:true}:{text:await navigator.clipboard.readText()})});
+   if(!r.ok){
+    let message='Clipboard permission denied';
+    try{const body=await r.json();if(typeof body?.error==='string')message=body.error;}catch{}
+    throw Error(message);
+   }
+   if(read)await navigator.clipboard.writeText((await r.json()).text);
+  }catch(e){setClipboardError((e as Error).message);}
+ }
+ return <div className="stream-wrap"><canvas ref={canvas} tabIndex={0} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(inputState.current.hasButtons())sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(control&&code){e.preventDefault();sendInput(inputState.current.keyDown(code,e.repeat));}}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(control&&code){e.preventDefault();sendInput(inputState.current.keyUp(code));}}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>{status&&<div className="stream-message"><p>{status}</p><Button onClick={()=>setRetry(v=>v+1)}>Reconnect</Button></div>}{control&&<div className="clipboard"><Button onClick={()=>clipboard(false)}>Send clipboard</Button><Button onClick={()=>clipboard(true)}>Copy remote clipboard</Button>{clipboardError&&<span role="alert">{clipboardError}</span>}</div>}</div>
 }

@@ -1,6 +1,6 @@
 # Tandivue
 
-Next.js 15 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on November 29, 2026 covers 34 gateway/transport tests, strict TypeScript checking, a Next.js production build, and a self-contained Windows publish with native startup and normal shutdown. Real desktop capture, browser decoding, and cross-machine HTTPS streaming still require the manual checks below.
+Next.js 15 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on November 29, 2026 covers 47 gateway/transport/browser-client tests, 34 native startup checks, strict TypeScript checking, a Next.js production build, and a self-contained Windows publish with native startup and normal shutdown. Real desktop capture, browser decoding, and cross-machine HTTPS streaming still require the manual checks below.
 
 ## Name and domain
 
@@ -24,7 +24,7 @@ npm --prefix web ci
 npm --prefix web run dev
 ```
 
-The named portless command opens `https://tandivue.localhost`. Portless may need to trust its local certificate authority. For an initial plain-loopback smoke test use `npm --prefix web run dev:direct`, which serves `http://localhost:3000`. The native app defaults to this direct URL. For portless, change the native app's Web application origin to `https://tandivue.localhost` and expose the gateway via a trusted HTTPS alias/tunnel, then enter that URL as Public gateway URL. The gateway accepts plain HTTP only for loopback or localhost origins; remote web, gateway, and engine endpoints must use HTTPS.
+The named portless command opens `https://tandivue.localhost`. Portless may need to trust its local certificate authority. For an initial plain-loopback smoke test use `npm --prefix web run dev:direct`, which serves `http://localhost:3000`. The native app defaults its Web application origin to `https://tandivue.vercel.app` (override with `TANDIVUE_WEB_ORIGIN=http://localhost:3000` or in Connection settings for local web development, or `https://tandivue.localhost` for portless) and sets `Access-Control-Allow-Private-Network: true` for verified origins so the deployed HTTPS dashboard can connect to a local loopback gateway or HTTPS tunnel. The gateway accepts plain HTTP only for loopback or localhost origins; remote web, gateway, and engine endpoints must use HTTPS.
 
 Upstream portless reference: [named commands and aliases](https://github.com/vercel-labs/portless). `portless alias relay 8090` can provide a local HTTPS gateway alias; configure `https://relay.localhost` in the app. Localhost names are local to the viewing device and cannot serve internet guests.
 
@@ -71,6 +71,16 @@ Closing during startup cancels the setup child process and then attempts to stop
 
 Select Start sharing or Connection settings. Copy the gateway URL and host key from the native application's Connection settings. Enter them in the dashboard; the host key stays in React memory and is never stored in localStorage. Start, pause, resume, change permissions, copy links, show QR codes, and end sessions from either interface. Guest lists reflect active stream sockets, including a dashboard preview socket when open. The native app uses a status indicator instead of a live preview.
 
+## Connection settings and startup recovery
+
+The Windows app validates origins and checks ports before starting the engine. It reads the named engine's authenticated status, requires a successful capabilities check, and passes its token privately to the gateway. Gateway process errors are captured rather than replaced with a generic port/dependency message. No engine or host token is saved in connection settings.
+
+Validated settings are saved when starting in `%LOCALAPPDATA%/Tandivue/connection.json`. These optional environment variables override saved settings: `TANDIVUE_ROOT` (project/portable directory), `TANDIVUE_WEB_ORIGIN` (for this deployment: `https://tandivue.vercel.app`), and `TANDIVUE_GATEWAY_URL` (your HTTPS gateway/tunnel origin). `TANDIVUE_CONFIG_HOME` selects an alternate settings folder. Restart the app after changing its environment. A localhost gateway creates a same-computer-only link; remote guests still require a separately configured HTTPS tunnel. The app does not provision one automatically.
+
+If startup reports **Windows Desktop Duplication is unavailable**, no share session is created. Unlock Windows and launch the host from your signed-in desktop; if the error persists, check the display adapter/driver and test a supported desktop session. Updating this app cannot guarantee that the current virtual/remote display exposes working capture. Do not disable engine authentication or expose port 8080 to work around startup failures.
+
+On the web dashboard, enter the complete current host key and choose **Connect host**. Typing or changing settings no longer starts background requests. Only a successfully connected host is polled; changing credentials cancels pending requests and clears the old session. Commands do not overlap, stale responses cannot restore an old link, and missing/HTML/timed-out gateway responses have recovery messages. Host keys remain in memory in the current tab only.
+
 ## Remote guests and Vercel
 
 Deploy the web application to Vercel with **Root Directory `web`** and **Include source files outside of the Root Directory in the Build Step** enabled: the browser imports the shared validator from `bridge/origin.mjs`. Keep the repository available to the build; do not upload `web/` alone. The gateway itself must stay on the host, not in a Vercel Function. See the [Vercel monorepo FAQ](https://vercel.com/docs/monorepos/monorepo-faq) for the shared-source setting. Point the native app's Web application origin at the resulting HTTPS origin. Provide an HTTPS tunnel/reverse proxy to `http://127.0.0.1:8090` with WebSocket upgrade support, then put its HTTPS origin in Public gateway URL **before starting**. Do not expose port 8080 directly: the gateway is the permission boundary. Keep its local upstream Host header as loopback. The gateway binds loopback; a tunnel agent on the same machine is needed for remote guests. Vercel Functions do not proxy persistent streams. This architecture requires a host tunnel; it does not supply TeamViewer-style managed NAT traversal.
@@ -112,10 +122,13 @@ npm run build
 npm audit --audit-level=low
 npm --prefix web audit --audit-level=low
 ./scripts/node-runtime.test.ps1
+dotnet run --project tests/native/NativeChecks.csproj -- (Get-Command node -CommandType Application).Source
 dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
 dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-transitive
 ./scripts/publish-windows.ps1
 ```
+
+For an isolated Windows UI smoke test after publishing, run `./scripts/test-native-ui.ps1`; add `-LiveCapture` to start the real engine and authenticated gateway, exercise polling, then crash the test app’s own gateway and verify session cleanup. It closes only its own test app and stores nonsecret settings in an isolated ignored folder. It does not prove browser decoding, remote input, clipboard, or cross-machine streaming.
 
 The typecheck command generates Next.js route types first, so it also works before the first production build. Use `.dotnet/dotnet.exe` for the native commands if the workspace SDK is not on PATH. Publishing additionally requires the matching Node license as described above.
 

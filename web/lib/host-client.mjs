@@ -1,0 +1,48 @@
+import {configuredOrigin} from '../../bridge/origin.mjs';
+
+export function createHostClient({fetch:send=globalThis.fetch,timeout=10000}={}){
+ let credentials=null,generation=0,active=null;
+ const aborted=()=>new DOMException('The host connection changed.','AbortError');
+ function cancel(){generation++;credentials=null;active?.controller.abort();active=null;}
+ async function request(action,control,{background=false}={}){
+  if(!credentials)throw Error('Connect your Windows host first.');
+  if(active){
+   if(background)return null;
+   if(!active.background)throw Error('Another host command is still running.');
+   active.controller.abort();
+  }
+  const current=credentials,revision=generation,controller=new AbortController();
+  const pending={controller,background};active=pending;
+  const timer=setTimeout(()=>controller.abort(new DOMException('Gateway request timed out.','TimeoutError')),timeout);
+  try{
+   const response=await send(new URL('/host',current.endpoint),{
+    method:action?'POST':'GET',cache:'no-store',redirect:'error',signal:controller.signal,
+    headers:{Authorization:'Bearer '+current.secret,'Content-Type':'application/json'},
+    ...(action?{body:JSON.stringify({action,control})}:{})
+   });
+   let data;
+   try{data=await response.json();}catch{throw Error('The gateway did not return JSON. Check the gateway URL and HTTPS tunnel.');}
+   if(revision!==generation||controller.signal.aborted)throw controller.signal.reason||aborted();
+   if(!response.ok)throw Object.assign(Error(response.status===401||response.status===403?'The host key was rejected. Copy the current key from the Windows app.':typeof data?.error==='string'?data.error:'The gateway could not complete this request.'),{status:response.status});
+   if(!data||!Array.isArray(data.viewers)||(data.id!==null&&typeof data.id!=='string'))throw Error('The gateway returned an invalid session.');
+   if(data.id){
+    let link;
+    try{link=new URL(data.link);configuredOrigin(link.origin);const fragment=new URLSearchParams(link.hash.slice(1));configuredOrigin(fragment.get('endpoint'));if(!fragment.get('token'))throw Error();}
+    catch{throw Error('The gateway returned an invalid share link. Reconnect the Windows host.');}
+   }
+   return data;
+  }catch(error){
+   if(revision!==generation)throw aborted();
+   if(controller.signal.aborted){if(controller.signal.reason?.name==='TimeoutError')throw Error('The gateway did not respond within '+Math.ceil(timeout/1000)+' seconds. Check the Windows host and retry.');throw aborted();}
+   throw error;
+  }finally{clearTimeout(timer);if(active===pending)active=null;}
+ }
+ async function connect(endpoint,secret){
+  cancel();
+  endpoint=configuredOrigin(endpoint.trim());secret=secret.trim();
+  if(secret.length<32)throw Error('Copy the complete host key from the Windows app.');
+  credentials={endpoint,secret};
+  return request();
+ }
+ return {connect,request,cancel};
+}

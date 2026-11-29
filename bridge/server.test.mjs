@@ -157,3 +157,54 @@ test('malformed HTTP and upgrade targets return 400 without crashing the gateway
  assert.equal(await invalidTarget({Connection:'Upgrade',Upgrade:'websocket'}),400);
  assert.equal((await call()).status,200);
 });
+
+test('gateway rejects raw tokens without Bearer prefix and answers PNA preflight for exact origin',async t=>{
+ const {base}=await setup(t,async()=>({}),undefined,{WEB_ORIGIN:'https://tandivue.vercel.app'});
+ const raw=await fetch(base+'/host',{headers:{Authorization:key}});
+ assert.equal(raw.status,403);
+ const pna=await fetch(base+'/host',{method:'OPTIONS',headers:{Origin:'https://tandivue.vercel.app','Access-Control-Request-Private-Network':'true'}});
+ assert.equal(pna.status,204);
+ assert.equal(pna.headers.get('access-control-allow-origin'),'https://tandivue.vercel.app');
+ assert.equal(pna.headers.get('access-control-allow-private-network'),'true');
+ const foreignPna=await fetch(base+'/host',{method:'OPTIONS',headers:{Origin:'https://evil.example','Access-Control-Request-Private-Network':'true'}});
+ assert.equal(foreignPna.status,403);
+ assert.equal(foreignPna.headers.get('access-control-allow-private-network'),null);
+});
+
+test('gateway immediately enforces hard expiry, idle timeout, and distinct close codes',async t=>{
+ let clock=1_000_000;
+ const closedCodes=[];
+ class Peer extends EventEmitter {readyState=1;bufferedAmount=0;sent=[];send(v){this.sent.push(v);}close(code){if(this.readyState!==3){this.readyState=3;if(code)closedCodes.push(code);this.emit('close');}}}
+ const peers=[];
+ class WSS extends FakeWSS {handleUpgrade(req,socket,head,cb){const p=new Peer();peers.push(p);cb(p);}}
+ const gateway=await createGateway({HOST_TOKEN:key},{ws:{WebSocketServer:WSS,WebSocket:Peer},sdk:{createClient:()=>({capabilities:async()=>({})})},now:()=>clock});
+ await new Promise(resolve=>gateway.server.listen(0,'127.0.0.1',resolve));
+ t.after(()=>gateway.close());
+ const base=`http://127.0.0.1:${gateway.server.address().port}`;
+ const call=async(action)=>fetch(base+'/host',{method:action?'POST':'GET',headers:{Authorization:`Bearer ${key}`,'Content-Type':'application/json'},...(action?{body:JSON.stringify(action)}:{})}).then(async r=>({status:r.status,data:await r.json()}));
+ const connect=session=>{
+  const token=new URLSearchParams(new URL(session.link).hash.slice(1)).get('token');let denied=false;
+  gateway.server.emit('upgrade',{url:`/s/${session.id}`,headers:{origin:'http://localhost:3000','sec-websocket-protocol':`nsl1, bearer.${token}`}},{write(){},destroy(){denied=true;}},Buffer.alloc(0));
+  return denied?null:peers.at(-1);
+ };
+ const s1=(await call({action:'start'})).data;
+ assert.ok(connect(s1));
+ await call({action:'pause'});
+ assert.equal(closedCodes.at(-1),4002);
+ await call({action:'pause'});
+ assert.ok(connect(s1));
+ await call({action:'permission',control:true});
+ assert.equal(closedCodes.at(-1),4005);
+ clock+=15*60000+1;
+ assert.equal((await call()).data.id,null);
+ assert.equal(connect(s1),null);
+ const s2=(await call({action:'start'})).data;
+ const active=connect(s2);
+ assert.ok(active);
+ clock+=3600000+1;
+ const ack=Buffer.alloc(20);ack[5]=2;
+ active.emit('message',ack,true);
+ assert.equal(active.readyState,3);
+ assert.equal(closedCodes.at(-1),4004);
+ assert.equal((await call()).data.id,null);
+});

@@ -17,26 +17,35 @@ public sealed partial class MainWindow : Window
     readonly string relayName = "tandivue-" + Guid.NewGuid().ToString("N")[..8];
     readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(3) };
     readonly SemaphoreSlim commands = new(1, 1);
+    readonly SemaphoreSlim cleanup = new(1, 1);
     readonly System.Windows.Forms.NotifyIcon tray;
     CancellationTokenSource? startup;
     Task? starting;
     Process? bridge;
+    Task<string>? bridgeOutput, bridgeError;
+    readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating;
-    string share = "";
+    string share = "", activeEndpoint = "http://localhost:8090";
     int guestCount;
 
     public MainWindow()
     {
         InitializeComponent();
         AppWindow.Resize(new Windows.Graphics.SizeInt32(660, 960));
-        ProjectPath.Text = Environment.GetEnvironmentVariable("TANDIVUE_ROOT") ?? Environment.GetEnvironmentVariable("SCREENSHARE_ROOT") ?? AppContext.BaseDirectory;
+        var saved = HostStartup.LoadSettings(settingsPath, new(WebOrigin.Text, PublicEndpoint.Text, AppContext.BaseDirectory));
+        WebOrigin.Text = Environment.GetEnvironmentVariable("TANDIVUE_WEB_ORIGIN") ?? saved.WebOrigin;
+        PublicEndpoint.Text = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_URL") ?? saved.PublicEndpoint;
+        ProjectPath.Text = Environment.GetEnvironmentVariable("TANDIVUE_ROOT") ?? Environment.GetEnvironmentVariable("SCREENSHARE_ROOT") ?? saved.ProjectPath;
+        Control.IsEnabled = false;
+        Pause.IsEnabled = false;
         HostKey.Text = key;
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
         tray = new() { Icon = System.Drawing.SystemIcons.Application, Text = "Tandivue", Visible = true };
         var menu = new System.Windows.Forms.ContextMenuStrip();
         menu.Items.Add("Open Tandivue", null, (_, _) => DispatcherQueue.TryEnqueue(() => { AppWindow.Show(); Activate(); }));
-        menu.Items.Add("Pause / resume", null, (_, _) => DispatcherQueue.TryEnqueue(async () => await SafeAction("pause")));
+        menu.Items.Add("Pause / resume", null, (_, _) => DispatcherQueue.TryEnqueue(async () => { if (share.Length > 0) await SafeAction("pause"); }));
         menu.Items.Add("End sharing", null, (_, _) => DispatcherQueue.TryEnqueue(async () => await EndSharing()));
+        menu.Items.Add("Exit", null, (_, _) => DispatcherQueue.TryEnqueue(async () => await ShutdownAndClose()));
         tray.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => DispatcherQueue.TryEnqueue(() => { AppWindow.Show(); Activate(); });
         timer.Tick += async (_, _) => { if (!updating && !closing) await Refresh(); };
@@ -44,30 +53,66 @@ public sealed partial class MainWindow : Window
         {
             if (closing) return;
             args.Cancel = true;
-            closing = true;
-            startup?.Cancel();
-            if (starting != null) await starting;
-            try { await Stop(); }
-            finally { tray.Dispose(); http.Dispose(); Close(); }
+            await ShutdownAndClose();
         };
     }
 
-    string NodePath => System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe") : "node";
-    async Task RunRelay(CancellationToken cancellation, params string[] args)
+    async Task ShutdownAndClose()
     {
-        var info = new ProcessStartInfo(NodePath) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
+        if (closing) return;
+        closing = true;
+        startup?.Cancel();
+        if (starting != null) await starting;
+        try { await Stop(); }
+        finally { tray.Dispose(); http.Dispose(); Close(); }
+    }
+
+    string NodePath => System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe") : "node";
+    async Task<RelayResult> RunRelay(CancellationToken cancellation, params string[] args)
+    {
+        var info = new ProcessStartInfo(NodePath) { WorkingDirectory = ProjectPath.Text };
         info.ArgumentList.Add(System.IO.Path.Combine(ProjectPath.Text, "node_modules", "screen-relay", "dist", "cli", "relay.mjs"));
         foreach (var arg in args) info.ArgumentList.Add(arg);
-        using var process = Process.Start(info) ?? throw new Exception("Cannot start Node.js");
-        var stdout = process.StandardOutput.ReadToEndAsync();
-        var stderr = process.StandardError.ReadToEndAsync();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        timeout.CancelAfter(TimeSpan.FromMinutes(10));
-        try { await process.WaitForExitAsync(timeout.Token); }
-        catch { if (!process.HasExited) process.Kill(true); throw; }
-        var error = await stderr;
-        await stdout;
-        if (process.ExitCode != 0) throw new Exception(error.Length > 0 ? error : "screen-relay exited unsuccessfully.");
+        info.ArgumentList.Add("--json");
+        info.Environment.Remove("SCREEN_RELAY_URL");
+        var result = await HostStartup.Run(info, cancellation, args[0] == "up" ? TimeSpan.FromMinutes(10) : TimeSpan.FromSeconds(30));
+        if (result.ExitCode != 0)
+            throw new InvalidOperationException(HostStartup.Failure(result.StandardOutput, result.StandardError, "The desktop engine command failed."));
+        return result;
+    }
+
+    async Task<Exception> GatewayFailure()
+    {
+        var output = bridgeOutput == null ? "" : await bridgeOutput;
+        var error = bridgeError == null ? "" : await bridgeError;
+        return new InvalidOperationException(HostStartup.Failure(output, error, "The session gateway exited unexpectedly. Start sharing again to create a new session."));
+    }
+
+    async Task WaitForGateway(CancellationToken cancellation)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            while (true)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                if (bridge == null || bridge.HasExited) throw await GatewayFailure();
+                try
+                {
+                    using var response = await http.GetAsync("http://127.0.0.1:8090/host", deadline.Token);
+                    var text = await response.Content.ReadAsStringAsync(deadline.Token);
+                    if (!response.IsSuccessStatusCode)
+                        throw new InvalidOperationException(HostStartup.Failure(text, "", "The session gateway rejected this host. Check for another running Tandivue instance."));
+                    return;
+                }
+                catch (HttpRequestException) { await Task.Delay(200, deadline.Token); }
+            }
+        }
+        catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
+        {
+            throw new TimeoutException("The session gateway did not become ready within 15 seconds. Check Node.js and gateway port 8090.");
+        }
     }
 
     async void Start_Click(object sender, RoutedEventArgs e)
@@ -84,27 +129,40 @@ public sealed partial class MainWindow : Window
         try
         {
             await Stop();
+            if (ownsEngine) throw new InvalidOperationException("The previous desktop engine could not be stopped. End that session before starting again.");
+            ProjectPath.Text = System.IO.Path.GetFullPath(ProjectPath.Text.Trim());
             if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectPath.Text, "bridge", "server.mjs")))
                 throw new Exception("Choose the Tandivue project folder in Connection settings, or run the prepared portable build.");
+            if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectPath.Text, "node_modules", "screen-relay", "dist", "cli", "relay.mjs")))
+                throw new InvalidOperationException("The desktop engine dependency is missing. Run npm ci in the Tandivue project folder or use a prepared portable build.");
+            var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text);
+            HostStartup.RequireFreePort(8080);
+            HostStartup.RequireFreePort(8090);
+            HostStartup.SaveSettings(settingsPath, settings);
+            WebOrigin.Text = settings.WebOrigin;
+            PublicEndpoint.Text = settings.PublicEndpoint;
+            Status.Severity = InfoBarSeverity.Informational;
             Status.Title = "Starting desktop engine...";
             Status.Message = "First-time setup may take several minutes.";
-            // Claim this unique name before starting so partially completed startup is cleaned up too.
             ownsEngine = true;
-            await RunRelay(startup.Token, "up", "-d", "--yes", "--name", relayName, "--port", "8080");
+            await RunRelay(startup.Token, "up", "-d", "--yes", "--name", relayName, "--bind", "127.0.0.1", "--port", "8080");
+            var state = await RunRelay(startup.Token, "status", "--name", relayName, "--show-token");
+            var engine = HostStartup.Engine(state, relayName);
             startup.Token.ThrowIfCancellationRequested();
-            var info = new ProcessStartInfo(NodePath) { WorkingDirectory = ProjectPath.Text, UseShellExecute = false, CreateNoWindow = true };
-            info.ArgumentList.Add("bridge/server.mjs");
+            Status.Title = "Connecting session gateway...";
+            var info = new ProcessStartInfo(NodePath) { WorkingDirectory = ProjectPath.Text, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
+            info.ArgumentList.Add(System.IO.Path.Combine(ProjectPath.Text, "bridge", "server.mjs"));
             info.Environment["HOST_TOKEN"] = key;
-            info.Environment["WEB_ORIGIN"] = WebOrigin.Text.TrimEnd('/');
-            info.Environment["PUBLIC_BRIDGE_URL"] = PublicEndpoint.Text.TrimEnd('/');
+            info.Environment["WEB_ORIGIN"] = settings.WebOrigin;
+            info.Environment["PUBLIC_BRIDGE_URL"] = settings.PublicEndpoint;
+            activeEndpoint = settings.PublicEndpoint;
+            info.Environment["ENGINE_URL"] = engine.Url;
+            info.Environment["ENGINE_TOKEN"] = engine.Token;
             bridge = Process.Start(info) ?? throw new Exception("Cannot start the session gateway.");
-            for (int attempt = 0; ; attempt++)
-            {
-                startup.Token.ThrowIfCancellationRequested();
-                if (bridge.HasExited) throw new Exception("Gateway exited. Check that port 8090 is free and Node dependencies are installed.");
-                try { await Act("start"); break; }
-                catch when (attempt < 29) { await Task.Delay(300, startup.Token); }
-            }
+            bridgeOutput = HostStartup.ReadTail(bridge.StandardOutput);
+            bridgeError = HostStartup.ReadTail(bridge.StandardError);
+            await WaitForGateway(startup.Token);
+            await Act("start", cancellation: startup.Token);
             timer.Start();
         }
         catch (Exception ex)
@@ -115,15 +173,15 @@ public sealed partial class MainWindow : Window
         finally { startup.Dispose(); startup = null; Start.IsEnabled = !closing; }
     }
 
-    async Task Act(string action, bool? control = null)
+    async Task Act(string action, bool? control = null, CancellationToken cancellation = default)
     {
-        await commands.WaitAsync();
+        await commands.WaitAsync(cancellation);
         updating = true;
         try
         {
-            using var response = await http.PostAsJsonAsync("http://127.0.0.1:8090/host", new { action, control });
-            var text = await response.Content.ReadAsStringAsync();
-            if (!response.IsSuccessStatusCode) throw new Exception(text);
+            using var response = await http.PostAsJsonAsync("http://127.0.0.1:8090/host", new { action, control }, cancellation);
+            var text = await response.Content.ReadAsStringAsync(cancellation);
+            if (!response.IsSuccessStatusCode) throw new InvalidOperationException(HostStartup.Failure(text, "", "The gateway could not complete this command."));
             using var document = JsonDocument.Parse(text);
             await Apply(document.RootElement);
         }
@@ -134,9 +192,20 @@ public sealed partial class MainWindow : Window
     {
         if (!await commands.WaitAsync(0)) return;
         updating = true;
-        try { await Apply(await http.GetFromJsonAsync<JsonElement>("http://127.0.0.1:8090/host")); }
-        catch (Exception ex) { ShowError(ex); }
+        Exception? failure = null;
+        var monitored = bridge;
+        try
+        {
+            if (bridge == null || bridge.HasExited) throw await GatewayFailure();
+            await Apply(await http.GetFromJsonAsync<JsonElement>("http://127.0.0.1:8090/host"));
+        }
+        catch (Exception ex) { failure = ex; }
         finally { updating = false; commands.Release(); }
+        if (failure != null && ReferenceEquals(monitored, bridge) && cleanup.CurrentCount != 0 && !closing && starting is not { IsCompleted: false })
+        {
+            await Stop();
+            ShowError(failure);
+        }
     }
 
     async Task Apply(JsonElement session)
@@ -145,6 +214,8 @@ public sealed partial class MainWindow : Window
         {
             share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
             Guests.ItemsSource = new[] { "No active session" };
+            Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
+            Status.Severity = InfoBarSeverity.Informational;
             Status.Title = "Not sharing"; Status.Message = "Start sharing to invite a guest.";
             return;
         }
@@ -160,12 +231,14 @@ public sealed partial class MainWindow : Window
             stream.Seek(0);
             var image = new BitmapImage(); await image.SetSourceAsync(stream); Qr.Source = image;
         }
+        Control.IsEnabled = true; Pause.IsEnabled = true;
         Control.IsOn = session.GetProperty("control").GetBoolean();
         bool paused = session.GetProperty("paused").GetBoolean();
         Pause.Content = paused ? "Resume sharing" : "Pause sharing";
         Status.Severity = InfoBarSeverity.Success;
         Status.Title = paused ? "Sharing paused" : "Sharing your desktop";
-        Status.Message = paused ? "Guests cannot see your screen." : "Only people with your private link can join.";
+        var localOnly = HostStartup.IsLoopback(new Uri(activeEndpoint).Host);
+        Status.Message = paused ? "Guests cannot see your screen." : localOnly ? "This link works only on this computer. Set an HTTPS public gateway URL for guests on other devices." : "Only people with your private link can join.";
         var viewers = session.GetProperty("viewers").EnumerateArray().Select(v => v.GetProperty("name").GetString() + (v.GetProperty("controlling").GetBoolean() ? " - Controlling" : " - Watching")).ToArray();
         Guests.ItemsSource = viewers.Length > 0 ? viewers : new[] { "Waiting for your first guest" };
         if (viewers.Length > guestCount) tray.ShowBalloonTip(3000, "Tandivue", "A guest joined your session.", System.Windows.Forms.ToolTipIcon.Info);
@@ -174,31 +247,68 @@ public sealed partial class MainWindow : Window
 
     async Task Stop()
     {
-        timer.Stop();
-        try { if (bridge is { HasExited: false }) await Act("end"); } catch { }
-        if (bridge is { HasExited: false }) bridge.Kill(true);
-        bridge?.Dispose(); bridge = null;
-        if (ownsEngine)
-        {
-            try { await RunRelay(CancellationToken.None, "down", "--name", relayName); }
-            catch (Exception ex) { ShowError(ex); }
-            ownsEngine = false;
-        }
-        share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
-        Guests.ItemsSource = new[] { "No active session" };
-        Status.Title = "Not sharing"; Status.Message = "Your session has ended.";
+        await cleanup.WaitAsync();
+        try { await StopCore(); }
+        finally { cleanup.Release(); }
     }
 
-    async Task SafeAction(string action, bool? control = null)
+    async Task StopCore()
     {
-        if (bridge == null || starting is { IsCompleted: false } || closing) return;
-        try { await Act(action, control); } catch (Exception ex) { ShowError(ex); }
+        timer.Stop();
+        Exception? failure = null;
+        using var ending = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try { if (bridge is { HasExited: false }) await Act("end", cancellation: ending.Token); } catch { }
+        if (bridge != null)
+        {
+            try
+            {
+                if (!bridge.HasExited) bridge.Kill(true);
+                await bridge.WaitForExitAsync();
+                if (bridgeOutput != null) await bridgeOutput;
+                if (bridgeError != null) await bridgeError;
+            }
+            catch (InvalidOperationException) { }
+            catch (Exception ex) { failure = ex; }
+            finally { bridge.Dispose(); bridge = null; bridgeOutput = null; bridgeError = null; }
+        }
+        if (ownsEngine)
+        {
+            try { await RunRelay(CancellationToken.None, "down", "--name", relayName); ownsEngine = false; }
+            catch (Exception ex) { failure = ex; }
+        }
+        share = ""; Link.Text = ""; Qr.Source = null; guestCount = 0;
+        var wasUpdating = updating;
+        updating = true;
+        Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
+        updating = wasUpdating;
+        Guests.ItemsSource = new[] { "No active session" };
+        Status.Severity = InfoBarSeverity.Informational;
+        Status.Title = "Not sharing"; Status.Message = "Your session has ended.";
+        if (failure != null) ShowError(failure);
+    }
+
+    async Task<bool> SafeAction(string action, bool? control = null)
+    {
+        if (bridge == null || starting is { IsCompleted: false } || closing) return false;
+        try { await Act(action, control); return true; }
+        catch (Exception ex) { ShowError(ex); return false; }
     }
     async Task EndSharing() { startup?.Cancel(); if (starting != null) await starting; await Stop(); }
     void ShowError(Exception ex) { Status.Severity = InfoBarSeverity.Error; Status.Title = "Connection needs attention"; Status.Message = ex.Message; }
     void Copy_Click(object sender, RoutedEventArgs e) { if (share.Length == 0) return; var data = new DataPackage(); data.SetText(share); Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(data); }
     void Open_Click(object sender, RoutedEventArgs e) { if (share.Length > 0) Process.Start(new ProcessStartInfo(share) { UseShellExecute = true }); }
-    async void Control_Toggled(object sender, RoutedEventArgs e) { if (!updating) await SafeAction("permission", Control.IsOn); }
+    async void Control_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (updating) return;
+        var desired = Control.IsOn;
+        if (!await SafeAction("permission", desired))
+        {
+            var wasUpdating = updating;
+            updating = true;
+            Control.IsOn = !desired;
+            updating = wasUpdating;
+        }
+    }
     async void Pause_Click(object sender, RoutedEventArgs e) => await SafeAction("pause");
     async void End_Click(object sender, RoutedEventArgs e) => await EndSharing();
 }

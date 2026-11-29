@@ -35,7 +35,10 @@ try {
     Copy-Item -LiteralPath (Join-Path $repo 'README.md') -Destination $destination -Force
     Invoke-Checked { npm ci --prefix $destination --omit=dev }
     Copy-Item -LiteralPath $nodeBinary -Destination (Join-Path $destination 'node.exe') -Force
-    Copy-Item -LiteralPath $nodeLicense -Destination (Join-Path $destination 'NODE-LICENSE.txt') -Force
+    $targetLicense = Join-Path $destination 'NODE-LICENSE.txt'
+    if (-not $nodeLicense.Equals($targetLicense, [StringComparison]::OrdinalIgnoreCase)) {
+        Copy-Item -LiteralPath $nodeLicense -Destination $targetLicense -Force
+    }
     Write-Host "Portable build prepared: $destination"
     Write-Host 'Run Tandivue.Host.exe. First-run engine setup still requires network access and Windows build prerequisites.'
 } finally { Pop-Location }
