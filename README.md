@@ -57,11 +57,13 @@ If launching from Visual Studio, set `TANDIVUE_ROOT` or enter the repository pat
 
 The app creates a private host key for the gateway, starts `node bridge/server.mjs`, creates a view-only session, and displays its link and QR code. Guests open that complete link. Enable **Control allowed** before a guest selects **Request control**. A second controller is refused; guests release control before handing it off. Pause and permission changes disconnect streams immediately; guests use Reconnect. Ending the session invalidates its token. Closing the app awaits gateway shutdown and stops only its own named screen-relay session. Tray actions open, pause/resume, and end sharing; the app currently closes rather than minimizing to tray.
 
-Ports 8080 and 8090 must be free. Multiple simultaneous native hosts on the same machine are not supported. To prepare a portable folder on a Windows build machine, run:
+Ports 8080 and 8090 must be free. Multiple simultaneous native hosts on the same machine are not supported. To prepare a portable folder and release `.zip` + `.sha256` archive on a Windows build machine, run:
 
 ```powershell
-./scripts/publish-windows.ps1
+./scripts/publish-windows.ps1 -Version 0.1.0 -Zip
 ```
+
+Pushing a `v*` tag (for example `v0.1.0`) also runs `.github/workflows/release-windows.yml` on `windows-latest` to publish the portable archive directly to GitHub Releases.
 
 This publishes the self-contained .NET/Windows App SDK app, copies the gateway, installs its production dependencies, and bundles the build machine's Node executable with its license. Launch `dist/tandivue-windows-x64/Tandivue.Host.exe`; the host finds its gateway and Node runtime beside the executable. The script rejects unsupported Node versions before building and verifies that the compiled WinUI resource index is included. If the Node installation does not contain a sibling `LICENSE` file, supply the official license matching that exact Node version with `-NodeLicensePath C:\path\to\NODE-LICENSE.txt`. A clean portable publish and native launch/normal-shutdown smoke test passed locally. First-time screen-relay engine setup still needs network access and its Windows build prerequisites. MSIX installation, signing, automatic tunnel provisioning, and a fully offline engine bundle remain release work.
 

@@ -1,0 +1,89 @@
+name: Release Windows Host
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0)'
+        required: true
+        default: 'v0.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Determine release version
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $version = $tag -replace '^v', ''
+          if ($version -notmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+            throw "Release tag '$tag' must follow vMAJOR.MINOR.PATCH."
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Run gateway and native checks
+        shell: pwsh
+        run: |
+          npm ci
+          npm test
+          ./scripts/node-runtime.test.ps1
+          dotnet run --project tests/native/NativeChecks.csproj -- (Get-Command node -CommandType Application).Source
+
+      - name: Build portable Windows x64 release archive
+        shell: pwsh
+        run: |
+          ./scripts/publish-windows.ps1 -Version "${{ steps.meta.outputs.version }}" -Zip
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $version = "${{ steps.meta.outputs.version }}"
+          $zip = "dist/Tandivue-$version-windows-x64.zip"
+          $sha = "$zip.sha256"
+          $notes = @(
+            "## Tandivue Windows 11 Host ($tag)"
+            ""
+            "Self-contained portable Windows x64 build targeting [https://tandivue.vercel.app](https://tandivue.vercel.app)."
+            ""
+            "### Quick Start"
+            "1. Extract ``Tandivue-$version-windows-x64.zip`` to a folder."
+            "2. Run ``Tandivue.Host.exe`` from your signed-in Windows desktop."
+            "3. Click **Start sharing** (first-run engine setup downloads/builds ``screen-relay`` prerequisites)."
+            "4. For remote guests outside your machine, expose ``http://127.0.0.1:8090`` through an HTTPS tunnel and enter its origin in **Connection settings → Public gateway URL** before starting."
+            ""
+            "### Notes"
+            "- Unsigned portable build (no MSIX/code-signing certificate yet)."
+            "- Includes bundled Node.js runtime and license (``NODE-LICENSE.txt``)."
+            "- Verify integrity with ``Tandivue-$version-windows-x64.zip.sha256``."
+          ) -join "`n"
+          $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
+          $notes | Set-Content -LiteralPath $notesFile -Encoding utf8
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $zip $sha --clobber
+            gh release edit $tag --notes-file $notesFile
+          } else {
+            gh release create $tag $zip $sha --title "Tandivue $tag (Windows x64)" --notes-file $notesFile
+          }
