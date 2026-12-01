@@ -10,12 +10,14 @@ import {pairingServiceKey,agentRegistrationSecret} from './security-headers.mjs'
 import {createBlobStore} from './blobs.mjs';
 import {createWindowsRichClipboard,isValidPng} from './windows-clipboard.mjs';
 import {createStore} from './store.mjs';
+import {buildIceServers,createRtcRoomManager,MAX_RTC_PEERS,RTC_PROTOCOL} from './rtc-signaling.mjs';
 
 export async function createGateway(env=process.env, dependencies={}) {
 const {WebSocketServer,WebSocket}=dependencies.ws||await import('ws');
 const {createClient}=dependencies.sdk||await import('screen-relay');
 const blobs=dependencies.blobs||createBlobStore(env);
 const store=dependencies.store||createStore(env);
+const rtc=createRtcRoomManager({maxPeers:MAX_RTC_PEERS});
 const richClipboard=dependencies.richClipboard||createWindowsRichClipboard();
 const now=dependencies.now||Date.now;
 const maxClipboardTextBytes=Number(env.MAX_CLIPBOARD_TEXT_BYTES||65536);
@@ -123,7 +125,7 @@ function attachAgent(token,ws){
  ws.on('close',()=>{clearPairingsFor(token);agents.delete(token);if(session?.hostToken===token){store.recordSessionEnd(session.id,{endedAt:now(),endReason:'host_disconnected'});disconnect(4004,'Host disconnected');clearSessionBlobs(session);activityAttempts.delete(session.token);fileAttempts.delete(session.token);session=null;}});
 }
 let session=null;const peers=new Map();let controller=null;let hostCommands=Promise.resolve();
-function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;}
+function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;if(code===4004)rtc.disconnectAll(code,reason);}
 function prune(){if(session&&isExpired(session,peers.size>0,now())){store.recordSessionEnd(session.id,{endedAt:now(),endReason:'expired'});disconnect(4004,'Session expired');clearSessionBlobs(session);activityAttempts.delete(session.token);fileAttempts.delete(session.token);session=null;}}
 function snapshot(){prune();return session?{id:session.id,meetingId:session.meetingId||null,meetingTitle:session.meetingTitle||null,paused:session.paused,control:session.control,waitingRoom:session.waitingRoom,allowFiles:session.allowFiles,hostAdmissionToken:session.hostAdmission,expires:session.expires,viewers:[...peers].map(([id,p])=>({id,guestId:p.guestId||null,name:p.name||('Browser '+id.slice(0,4)),controlling:controller===id,isHost:!!p.isHost})),lobby:[...session.lobby.values()].filter(e=>e.status==='pending').map(e=>({id:e.id,name:e.name,requestedAt:e.requestedAt})),files:session.files,link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[],lobby:[],files:[]};}
 function hasControllerCredential(header){const peer=controller?peers.get(controller):null;return !!peer&&equal(header,peer.credential);}
@@ -258,6 +260,7 @@ const server=http.createServer(async(req,res)=>{
    const entry=session.lobby.get(id);
    if(entry){matched=true;entry.status='kicked';entry.admissionToken=null;}
   }
+  rtc.kickByGuestIds(revokedGuestIds);
   if(!matched)throw Object.assign(new Error('Guest not found'),{status:404});
  }
  else throw invalid('Unknown action or no active session');
@@ -567,6 +570,13 @@ const server=http.createServer(async(req,res)=>{
   }
   return send(405,{error:'Method not allowed'});
  }
+ if(url.pathname==='/rtc/ice'){
+  if(req.method!=='GET')return send(405,{error:'Method not allowed'});
+  const token=bearer(req.headers.authorization);
+  const admissionToken=typeof req.headers['x-admission-token']==='string'?req.headers['x-admission-token']:'';
+  if(!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'This session link is invalid or expired.'});
+  return send(200,{iceServers:buildIceServers(env,now()),maxParticipants:MAX_RTC_PEERS});
+ }
  if(url.pathname==='/history/sessions'){
   if(!operatorAuthorized(req))return send(403,{error:'Forbidden'});
   if(req.method!=='GET')return send(405,{error:'Method not allowed'});
@@ -585,9 +595,30 @@ const server=http.createServer(async(req,res)=>{
  }catch(e){send(e.status||503,{error:e.message||'Relay unavailable'});}
 });
 const wss=new WebSocketServer({noServer:true,maxPayload:4*1024*1024,handleProtocols:()=> 'nsl1'});
+const rtcWss=new WebSocketServer({noServer:true,maxPayload:64*1024,handleProtocols:()=> RTC_PROTOCOL});
 server.on('upgrade',async(req,socket,head)=>{
  let u;try{u=new URL(req.url,'http://localhost');}catch{socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n');socket.destroy();return;}
  const protocols=(req.headers['sec-websocket-protocol']||'').split(',').map(v=>v.trim());
+ if(u.pathname.startsWith('/rtc/')){
+  prune();
+  const token=protocols.find(p=>p.startsWith('bearer.'))?.slice(7);
+  const admissionToken=protocols.find(p=>p.startsWith('admit.'))?.slice(6)||'';
+  const admission=resolveAdmission(admissionToken);
+  if(!protocols.includes(RTC_PROTOCOL)||req.headers.origin!==origin||u.pathname!==`/rtc/${session?.id}`||!activityAllowed(token)||!admission.ok||!rtc.canJoin()){
+   socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;
+  }
+  rtcWss.handleUpgrade(req,socket,head,ws=>{
+   prune();
+   const verified=resolveAdmission(admissionToken);
+   if(!session||u.pathname!==`/rtc/${session.id}`||!activityAllowed(token)||!verified.ok||!rtc.canJoin()){
+    ws.close(verified.ok?4000:4006,verified.ok?'Session changed':'Removed by host');
+    return;
+   }
+   const requestedName=u.searchParams.get('name');
+   rtc.attach(ws,{guestId:verified.guestId,name:verified.name||requestedName||undefined,onActivity:()=>{if(session)session.lastActive=now();}});
+  });
+  return;
+ }
  if(edge&&u.pathname===AGENT_PATH){
   const token=protocols.find(p=>p.startsWith('bearer.'))?.slice(7);
   if(!protocols.includes('nsl1')||!token||token.length<32){securityLog('agent_reject',{reason:'protocol',token:hashForAudit(token||'')});socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
@@ -634,7 +665,7 @@ server.on('upgrade',async(req,socket,head)=>{
  });
 });
 const timer=setInterval(prune,10000);timer.unref();
-return {server,store,close:async()=>{clearInterval(timer);if(session)store.recordSessionEnd(session.id,{endedAt:now(),endReason:'shutdown'});disconnect(4004,'Session ended');clearSessionBlobs(session);wss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await blobs.close();store.close();}};
+return {server,store,close:async()=>{clearInterval(timer);if(session)store.recordSessionEnd(session.id,{endedAt:now(),endReason:'shutdown'});disconnect(4004,'Session ended');rtc.disconnectAll(4004,'Session ended');clearSessionBlobs(session);wss.close();rtcWss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await blobs.close();store.close();}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const edge=process.env.GATEWAY_ROLE==='edge';

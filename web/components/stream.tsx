@@ -6,6 +6,7 @@ import {classifyClose,createInputState,createWheelAccumulator,encodeStreamInput,
 import {createStreamMeter,formatStreamStats} from '../lib/stream-stats.mjs';
 import {viewerShortcut} from '../lib/viewer-shortcuts.mjs';
 import {SessionTools} from './session-tools';
+import {CallOverlay,CallToolbarControls,useCallSession} from './call-bar';
 import sessionStyles from './session-tools.module.css';
 import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,ProgressTrack} from '@ui-sdk/react/progress';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
 type ViewMode='fit'|'fill'|'actual';
@@ -18,8 +19,13 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
  const generation=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
  const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[filesOpen,setFilesOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[viewMode,setViewMode]=useState<ViewMode>('fit'),[pipActive,setPipActive]=useState(false),[statsLabel,setStatsLabel]=useState('Waiting for a decoded frame'),[toaster]=useState(()=>createToaster());
- const retries=useRef(0),meter=useRef(createStreamMeter()),lastStatsPaint=useRef(0),onStatsRef=useRef(onStats),pipVideo=useRef<HTMLVideoElement|null>(null),onHotkeyRef=useRef(onHotkey);
+ const retries=useRef(0),meter=useRef(createStreamMeter()),lastStatsPaint=useRef(0),onStatsRef=useRef(onStats),pipVideo=useRef<HTMLVideoElement|null>(null),onHotkeyRef=useRef(onHotkey),callAudioStreams=useRef<MediaStream[]>([]);
  onStatsRef.current=onStats;onHotkeyRef.current=onHotkey;
+ const call=useCallSession({
+  endpoint,token,id,admissionToken,
+  onNotice:(msg,isError)=>{if(isError)toaster.error(msg);else toaster.success(msg);},
+  onAudioStreamsChange:streams=>{callAudioStreams.current=streams;}
+ });
  useEffect(()=>{setChatOpen(false);setFilesOpen(false);setDrawing(false);},[endpoint,token,id]);
  useEffect(()=>{
   recordingUnmounted.current=false;
@@ -275,6 +281,7 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
   <div className={sessionStyles.stage}>
    <canvas ref={canvas} tabIndex={0} className={control&&!drawing?sessionStyles.controlTarget:undefined} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
    <SessionTools endpoint={endpoint} token={token} admissionToken={admissionToken} chatOpen={chatOpen} filesOpen={filesOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)} onFilesClose={()=>setFilesOpen(false)}/>
+   {call.joined&&<CallOverlay localName={call.localName} localStream={call.localPreview} localCamOn={call.camOn} micMuted={call.micMuted} systemAudioOn={call.systemAudioOn} remotes={call.remotes}/>}
   </div>
   {status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}
   <Toolbar className={sessionStyles.toolbar} aria-label="Session tools">
@@ -285,6 +292,7 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
    <span className={sessionStyles.stats} title="Measured from frames decoded in this browser">{statsLabel}</span>
    <ToolbarButton aria-pressed={chatOpen} onClick={()=>{setFilesOpen(false);setChatOpen(value=>!value);}}>Chat</ToolbarButton>
    <ToolbarButton aria-pressed={filesOpen} onClick={()=>{setChatOpen(false);setFilesOpen(value=>!value);}}>Files</ToolbarButton>
+   <CallToolbarControls call={call}/>
    <ToolbarButton aria-pressed={drawing} onClick={()=>setDrawing(value=>!value)}>Annotate</ToolbarButton>
    <ToolbarButton aria-pressed={recording} aria-label={recording?'Stop local screen recording':'Start local screen recording'} title="Records screen video in this browser only. Audio, chat, and annotations are not included." disabled={!recordingSupported||(!recording&&!!status)} onClick={toggleRecording}>{recording?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop recording</>:'Record screen'}</ToolbarButton>
    {recordingUrlReady&&<ToolbarButton onClick={downloadRecording}>Download recording</ToolbarButton>}
