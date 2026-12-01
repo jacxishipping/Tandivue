@@ -12,6 +12,7 @@ type Annotation={id:string;color:string;points:Point[];createdAt:number};
 type Props={
  endpoint:string;
  token:string;
+ admissionToken?:string;
  chatOpen:boolean;
  drawing:boolean;
  onChatClose:()=>void;
@@ -19,7 +20,7 @@ type Props={
 
 const colors=['#f8c56a','#f3736c','#7ab8ff'];
 
-export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props){
+export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onChatClose}:Props){
  const [messages,setMessages]=useState<Message[]>([]);
  const [annotations,setAnnotations]=useState<Annotation[]>([]);
  const [currentPoints,setCurrentPoints]=useState<Point[]|null>(null);
@@ -36,9 +37,17 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
   return()=>{mounted.current=false;};
  },[]);
 
+ function authHeaders(extra?:Record<string,string>){
+  return {
+   Authorization:`Bearer ${token}`,
+   ...(admissionToken?{'X-Admission-Token':admissionToken}:{}),
+   ...extra
+  };
+ }
+
  async function refresh(){
   try{
-   const response=await fetch(new URL('/activity',endpoint),{headers:{Authorization:`Bearer ${token}`},cache:'no-store'});
+   const response=await fetch(new URL('/activity',endpoint),{headers:authHeaders(),cache:'no-store'});
    const data=await response.json();
    if(!response.ok)throw Error(typeof data?.error==='string'?data.error:'Could not load session activity.');
    if(!Array.isArray(data.messages)||!Array.isArray(data.annotations))throw Error('The gateway returned invalid session activity.');
@@ -66,7 +75,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
   void load();
   const timer=window.setInterval(()=>void load(),2500);
   return()=>{disposed=true;window.clearInterval(timer);};
- },[endpoint,token]);
+ },[endpoint,token,admissionToken]);
 
  useEffect(()=>{
   setParticipant(readParticipantName(window.sessionStorage, randomParticipantName()));
@@ -75,7 +84,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
  async function post(data:Record<string,unknown>){
   const response=await fetch(new URL('/activity',endpoint),{
    method:'POST',
-   headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
+   headers:authHeaders({'Content-Type':'application/json'}),
    body:JSON.stringify(data)
   });
   const result=await response.json();
@@ -138,7 +147,7 @@ export function SessionTools({endpoint,token,chatOpen,drawing,onChatClose}:Props
   try{
    const response=await fetch(new URL('/activity',endpoint),{
     method:'DELETE',
-    headers:{Authorization:`Bearer ${token}`}
+    headers:authHeaders()
    });
    const data=await response.json();
    if(!response.ok)throw Error(typeof data?.error==='string'?data.error:'Could not clear annotations.');

@@ -28,13 +28,35 @@ const agentRegistration=env.AGENT_REGISTRATION_SECRET||'';
 const gatewayTenant=env.GATEWAY_TENANT_ID||'';
 const hostPostAttempts=new Map();
 const activityAttempts=new Map();
+const lobbyAttempts=new Map();
 function clearPairingsFor(token){for(const [code,entry] of pairings)if(entry.token===token)pairings.delete(code);}
 function agentReady(token){const a=agents.get(token);return a?.ws?.readyState===1;}
 function clientIp(req){return req.headers['x-forwarded-for']?.split(',')[0]?.trim()||req.socket.remoteAddress||'';}
 function rateBucket(map,key,limit,windowMs){const slot=map.get(key)||{count:0,reset:now()+windowMs};if(now()>slot.reset){slot.count=0;slot.reset=now()+windowMs;}slot.count++;map.set(key,slot);return slot.count<=limit;}
 function pairAllowed(req){return rateBucket(pairAttempts,clientIp(req),24,60000);}
+function lobbyJoinAllowed(req){return rateBucket(lobbyAttempts,clientIp(req),24,60000);}
 function hostPostAllowed(token){return rateBucket(hostPostAttempts,token,120,60000);}
 function activityAllowed(token){return !!session&&!isExpired(session,peers.size>0,now())&&equal(token,session.token);}
+function sanitizeGuestName(raw){
+ if(typeof raw!=='string')return 'Guest';
+ const cleaned=raw.replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().slice(0,32);
+ return cleaned||'Guest';
+}
+function resolveAdmission(admissionToken){
+ if(!session)return {ok:false};
+ if(admissionToken&&session.hostAdmission&&equal(admissionToken,session.hostAdmission)){
+  return {ok:true,isHost:true,guestId:null,name:'Host preview'};
+ }
+ if(admissionToken&&session.lobby){
+  for(const entry of session.lobby.values()){
+   if(entry.status==='admitted'&&entry.admissionToken&&equal(admissionToken,entry.admissionToken)){
+    return {ok:true,isHost:false,guestId:entry.id,name:entry.name};
+   }
+  }
+ }
+ if(!session.waitingRoom)return {ok:true,isHost:false,guestId:null,name:null};
+ return {ok:false};
+}
 function pairingAuthorized(req){
  if(pairingService)return equal(pairingService,pairingServiceKey(req.headers));
  return !!req.headers.origin;
@@ -62,7 +84,7 @@ function attachAgent(token,ws){
 let session=null;const peers=new Map();let controller=null;let hostCommands=Promise.resolve();
 function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;}
 function prune(){if(session&&isExpired(session,peers.size>0,now())){disconnect(4004,'Session expired');activityAttempts.delete(session.token);session=null;}}
-function snapshot(){prune();return session?{id:session.id,paused:session.paused,control:session.control,expires:session.expires,viewers:[...peers].map(([id])=>({id,name:'Browser '+id.slice(0,4),controlling:controller===id})),link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[]};}
+function snapshot(){prune();return session?{id:session.id,paused:session.paused,control:session.control,waitingRoom:session.waitingRoom,hostAdmissionToken:session.hostAdmission,expires:session.expires,viewers:[...peers].map(([id,p])=>({id,guestId:p.guestId||null,name:p.name||('Browser '+id.slice(0,4)),controlling:controller===id,isHost:!!p.isHost})),lobby:[...session.lobby.values()].filter(e=>e.status==='pending').map(e=>({id:e.id,name:e.name,requestedAt:e.requestedAt})),link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[],lobby:[]};}
 function hasControllerCredential(header){const peer=controller?peers.get(controller):null;return !!peer&&equal(header,peer.credential);}
 async function body(req,maxBytes=4096){
  const chunks=[];let size=0;
@@ -120,7 +142,7 @@ const server=http.createServer(async(req,res)=>{
   prune();
   return send(200,{ts:new Date().toISOString(),...operationalMetrics()});
  }
- res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin'); res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller');res.setHeader('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
+ res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin'); res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type, X-Controller, X-Admission-Token');res.setHeader('Access-Control-Allow-Methods','GET, POST, DELETE, OPTIONS');
  if(req.headers.origin&&req.headers.origin!==origin){res.writeHead(403).end();return;}
  if(req.headers.origin===origin&&req.headers['access-control-request-private-network']==='true'){res.setHeader('Access-Control-Allow-Private-Network','true');}
  if(req.method==='OPTIONS'){res.writeHead(204).end();return;}
@@ -137,17 +159,90 @@ const server=http.createServer(async(req,res)=>{
  prune();
  const invalid=message=>Object.assign(new Error(message),{status:400});
  const hostToken=bearer(req.headers.authorization);
- if(b.action==='start'){await engineCapabilities(req.headers.authorization);disconnect(4004,'Session ended');if(session)activityAttempts.delete(session.token);const t=now();session={id:randomUUID(),token:secret(),paused:false,control:false,expires:t+3600000,lastActive:t,hostToken,messages:[],annotations:[]};}
+ if(b.action==='start'){await engineCapabilities(req.headers.authorization);disconnect(4004,'Session ended');if(session)activityAttempts.delete(session.token);const t=now();session={id:randomUUID(),token:secret(),hostAdmission:secret(),paused:false,control:false,waitingRoom:typeof b.waitingRoom==='boolean'?b.waitingRoom:false,expires:t+3600000,lastActive:t,hostToken,messages:[],annotations:[],lobby:new Map()};}
  else if(b.action==='end'){disconnect(4004,'Session ended');if(session)activityAttempts.delete(session.token);session=null;}
  else if(session&&['pause','permission'].includes(b.action)){if(b.action==='permission'&&typeof b.control!=='boolean')throw invalid('control must be a boolean');if(b.action==='pause'){session.paused=!session.paused;disconnect(session.paused?4002:4000,session.paused?'Session paused':'Session changed');}else{disconnect(4005,'Permissions changed');session.control=b.control;}}
+ else if(session&&b.action==='waitingRoom'){if(typeof b.enabled!=='boolean')throw invalid('enabled must be a boolean');session.waitingRoom=b.enabled;if(!b.enabled){for(const entry of session.lobby.values()){if(entry.status==='pending'){entry.status='admitted';entry.admissionToken||=secret();}}}}
+ else if(session&&b.action==='admit'){if(typeof b.guestId!=='string'||!b.guestId)throw invalid('guestId is required');const entry=session.lobby.get(b.guestId);if(!entry||entry.status!=='pending')throw Object.assign(new Error('Guest request not found'),{status:404});entry.status='admitted';entry.admissionToken=secret();}
+ else if(session&&b.action==='deny'){if(typeof b.guestId!=='string'||!b.guestId)throw invalid('guestId is required');const entry=session.lobby.get(b.guestId);if(!entry)throw Object.assign(new Error('Guest request not found'),{status:404});entry.status='denied';entry.admissionToken=null;}
+ else if(session&&b.action==='kick'){
+  const target=typeof b.guestId==='string'&&b.guestId?b.guestId:(typeof b.peerId==='string'&&b.peerId?b.peerId:'');
+  if(!target)throw invalid('guestId is required');
+  let matched=false;
+  const revokedGuestIds=new Set([target]);
+  for(const [peerId,p] of [...peers]){
+   if(peerId===target||p.guestId===target){
+    matched=true;
+    if(p.guestId)revokedGuestIds.add(p.guestId);
+    peers.delete(peerId);
+    if(controller===peerId)controller=null;
+    p.socket.close(4006,'Removed by host');
+    if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();
+   }
+  }
+  for(const id of revokedGuestIds){
+   const entry=session.lobby.get(id);
+   if(entry){matched=true;entry.status='kicked';entry.admissionToken=null;}
+  }
+  if(!matched)throw Object.assign(new Error('Guest not found'),{status:404});
+ }
  else throw invalid('Unknown action or no active session');
  return snapshot();});
  hostCommands=command.catch(()=>{});
  return send(200,await command);
  }await hostCommands;return send(200,snapshot());}
- if(url.pathname==='/activity'){
+ if(url.pathname==='/lobby/join'){
+  if(req.method!=='POST')return send(405,{error:'Method not allowed'});
   const token=bearer(req.headers.authorization);
   if(!activityAllowed(token))return send(403,{error:'This session link is invalid or expired.'});
+  if(!lobbyJoinAllowed(req))return send(429,{error:'Too many join requests. Wait a minute and try again.'});
+  const authorizedSession=session;
+  const b=await body(req);
+  prune();
+  if(session!==authorizedSession||!activityAllowed(token))return send(403,{error:'This session link is invalid or expired.'});
+  const name=sanitizeGuestName(b.name);
+  if(!session.waitingRoom){
+   session.lastActive=now();
+   return send(200,{waitingRoom:false,status:'admitted',guestId:null,admissionToken:null,name});
+  }
+  let pendingCount=0;
+  for(const entry of session.lobby.values())if(entry.status==='pending')pendingCount++;
+  if(pendingCount>=32)return send(429,{error:'The waiting room is full. Try again in a moment.'});
+  if(session.lobby.size>=128){
+   for(const [id,entry] of session.lobby){
+    if(entry.status==='denied'||entry.status==='kicked'){session.lobby.delete(id);if(session.lobby.size<128)break;}
+   }
+  }
+  const guestId=randomUUID();
+  session.lobby.set(guestId,{id:guestId,name,requestedAt:now(),status:'pending',admissionToken:null});
+  session.lastActive=now();
+  return send(202,{waitingRoom:true,guestId,status:'pending',name});
+ }
+ if(url.pathname==='/lobby/status'){
+  if(req.method!=='GET')return send(405,{error:'Method not allowed'});
+  const token=bearer(req.headers.authorization);
+  if(!activityAllowed(token))return send(403,{error:'This session link is invalid or expired.'});
+  const guestId=url.searchParams.get('guestId')||'';
+  if(!guestId){
+   if(!session.waitingRoom)return send(200,{waitingRoom:false,status:'admitted',admissionToken:null});
+   return send(400,{error:'guestId is required.'});
+  }
+  const entry=session.lobby.get(guestId);
+  if(!entry){
+   if(!session.waitingRoom)return send(200,{waitingRoom:false,status:'admitted',admissionToken:null});
+   return send(404,{error:'Waiting room request not found.'});
+  }
+  if(!session.waitingRoom&&entry.status==='pending'){entry.status='admitted';entry.admissionToken||=secret();}
+  session.lastActive=now();
+  if(entry.status==='pending')return send(200,{waitingRoom:true,status:'pending',name:entry.name});
+  if(entry.status==='admitted')return send(200,{waitingRoom:session.waitingRoom,status:'admitted',admissionToken:entry.admissionToken,name:entry.name});
+  if(entry.status==='denied')return send(403,{status:'denied',error:'The host declined your request to join.'});
+  return send(403,{status:'kicked',error:'You were removed from this session by the host.'});
+ }
+ if(url.pathname==='/activity'){
+  const token=bearer(req.headers.authorization);
+  const admissionToken=typeof req.headers['x-admission-token']==='string'?req.headers['x-admission-token']:'';
+  if(!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'This session link is invalid or expired.'});
   if(req.method==='GET'){
    session.lastActive=now();
    return send(200,{messages:session.messages,annotations:session.annotations});
@@ -159,7 +254,7 @@ const server=http.createServer(async(req,res)=>{
    const request=await body(req);
    if(Object.keys(request).length)return send(400,{error:'Clearing annotations does not accept a request body.'});
    prune();
-   if(session!==authorizedSession||!activityAllowed(token))return send(403,{error:'Session access was revoked.'});
+   if(session!==authorizedSession||!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'Session access was revoked.'});
    session.annotations=[];
    session.lastActive=now();
    return send(200,{annotations:[]});
@@ -167,7 +262,7 @@ const server=http.createServer(async(req,res)=>{
   const authorizedSession=session;
   const b=await body(req,16384);
   prune();
-  if(session!==authorizedSession||!activityAllowed(token))return send(403,{error:'Session access was revoked.'});
+  if(session!==authorizedSession||!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'Session access was revoked.'});
   if(b.type==='message'){
    const name=typeof b.name==='string'?b.name.trim():'';
    const text=typeof b.text==='string'?b.text.trim():'';
@@ -245,11 +340,13 @@ server.on('upgrade',async(req,socket,head)=>{
   return;
  }
  prune();
- const token=protocols.find(p=>p.startsWith('bearer.'))?.slice(7);const control=u.searchParams.get('control')==='1';
- if(!protocols.includes('nsl1')||req.headers.origin!==origin||u.pathname!==`/s/${session?.id}`||!canStream(session,token,now(),peers.size>0)||peers.size>=16||(control&&(!session.control||controller))){socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
- const attachPeer=(ws,upstream,id)=>{
+ const token=protocols.find(p=>p.startsWith('bearer.'))?.slice(7);
+ const admissionToken=protocols.find(p=>p.startsWith('admit.'))?.slice(6)||'';
+ const control=u.searchParams.get('control')==='1';
+ if(!protocols.includes('nsl1')||req.headers.origin!==origin||u.pathname!==`/s/${session?.id}`||!canStream(session,token,now(),peers.size>0)||!resolveAdmission(admissionToken).ok||peers.size>=16||(control&&(!session.control||controller))){socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');socket.destroy();return;}
+ const attachPeer=(ws,upstream,id,admission)=>{
   const credential=secret();
-  const peer={id,socket:ws,upstream,credential,hostToken:session.hostToken,closeUpstream:()=>upstream.close?.()};
+  const peer={id,guestId:admission.guestId,name:admission.name,isHost:admission.isHost,socket:ws,upstream,credential,hostToken:session.hostToken,closeUpstream:()=>upstream.close?.()};
   peers.set(id,peer);session.lastActive=now();
   if(control)ws.send(JSON.stringify({credential}));
   if(!edge)upstream.on('message',(data,binary)=>{if(ws.readyState===1){if(ws.bufferedAmount>8*1024*1024)ws.close(1013,'Slow connection');else ws.send(data,{binary});}});
@@ -258,22 +355,26 @@ server.on('upgrade',async(req,socket,head)=>{
  if(!edge){
   wss.handleUpgrade(req,socket,head,ws=>{
   prune();
-  if(!session||u.pathname!==`/s/${session.id}`||!canStream(session,token,now(),peers.size>0)||peers.size>=16||(control&&(!session.control||controller))){ws.close(4000,'Session changed');return;}
+  const admission=resolveAdmission(admissionToken);
+  if(!session||u.pathname!==`/s/${session.id}`||!canStream(session,token,now(),peers.size>0)||!admission.ok||peers.size>=16||(control&&(!session.control||controller))){ws.close(admission.ok?4000:4006,admission.ok?'Session changed':'Removed by host');return;}
   const id=randomUUID();if(control)controller=id;
   const engineUrl=configuredOrigin(env.ENGINE_URL||'http://127.0.0.1:8080','ENGINE_URL');
   const target=new URL(control?'/stream?take=1':'/stream?view=1',engineUrl);target.protocol=target.protocol==='https:'?'wss:':'ws:';
   const upstream=new WebSocket(target,['nsl1',...(env.ENGINE_TOKEN?[`bearer.${env.ENGINE_TOKEN}`]:[])]);
-  attachPeer(ws,upstream,id);
+  attachPeer(ws,upstream,id,admission);
   });
   return;
  }
  wss.handleUpgrade(req,socket,head,async ws=>{
  prune();
- if(!session||u.pathname!==`/s/${session.id}`||!canStream(session,token,now(),peers.size>0)||peers.size>=16||(control&&(!session.control||controller))){ws.close(4000,'Session changed');return;}
+ const admission=resolveAdmission(admissionToken);
+ if(!session||u.pathname!==`/s/${session.id}`||!canStream(session,token,now(),peers.size>0)||!admission.ok||peers.size>=16||(control&&(!session.control||controller))){ws.close(admission.ok?4000:4006,admission.ok?'Session changed':'Removed by host');return;}
  const id=randomUUID();if(control)controller=id;
  let upstream;
- try{upstream=await openEngineStream(id,control,session.hostToken);}catch{ws.close(4000,'Engine unavailable');return;}
- attachPeer(ws,upstream,id);
+ try{upstream=await openEngineStream(id,control,session.hostToken);}catch{if(controller===id)controller=null;ws.close(4000,'Engine unavailable');return;}
+ const verified=resolveAdmission(admissionToken);
+ if(!session||!verified.ok){if(controller===id)controller=null;upstream.close?.();ws.close(4006,'Removed by host');return;}
+ attachPeer(ws,upstream,id,verified);
  });
 });
 const timer=setInterval(prune,10000);timer.unref();

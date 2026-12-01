@@ -83,6 +83,13 @@
                                 OffContent="View only"
                                 OnContent="Control allowed"
                                 Toggled="Control_Toggled" />
+                            <ToggleSwitch
+                                x:Name="WaitingRoom"
+                                AutomationProperties.AutomationId="WaitingRoom"
+                                Header="Waiting room"
+                                OffContent="Direct join"
+                                OnContent="Approve guests before viewing"
+                                Toggled="WaitingRoom_Toggled" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Button
                                     x:Name="Pause"
@@ -96,6 +103,49 @@
                                     Content="End session"
                                     Foreground="{StaticResource TandivueDangerBrush}" />
                             </StackPanel>
+                        </StackPanel>
+                    </Border>
+                    <Border
+                        x:Name="LobbyCard"
+                        Style="{StaticResource TandivueCardStyle}"
+                        Visibility="Collapsed">
+                        <StackPanel Spacing="12">
+                            <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Waiting to join" />
+                            <ItemsControl x:Name="LobbyGuests" AutomationProperties.AutomationId="LobbyGuests">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border
+                                            Margin="0,0,0,8"
+                                            Background="{ThemeResource ControlFillColorSecondaryBrush}"
+                                            CornerRadius="8"
+                                            Padding="12,10">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock
+                                                    Grid.Column="0"
+                                                    VerticalAlignment="Center"
+                                                    Text="{Binding Name}"
+                                                    TextTrimming="CharacterEllipsis" />
+                                                <Button
+                                                    Grid.Column="1"
+                                                    Click="AdmitGuest_Click"
+                                                    Content="Admit"
+                                                    Tag="{Binding Id}" />
+                                                <Button
+                                                    Grid.Column="2"
+                                                    Click="DenyGuest_Click"
+                                                    Content="Deny"
+                                                    Foreground="{StaticResource TandivueDangerBrush}"
+                                                    Tag="{Binding Id}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource TandivueCardStyle}">

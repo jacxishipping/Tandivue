@@ -11,8 +11,8 @@ import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,Pro
 type ViewMode='fit'|'fill'|'actual';
 type StreamStats={width:number;height:number;fps:number;bitrate:number;quietMs:number|null};
 type Hotkey='fullscreen'|'exit-fullscreen'|'control';
-type Props={endpoint:string;token:string;id:string;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
-export function Stream({endpoint,token,id,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
+type Props={endpoint:string;token:string;id:string;admissionToken?:string;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
+export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const recorder=useRef<MediaRecorder|null>(null),recordingStream=useRef<MediaStream|null>(null),recordingChunks=useRef<Blob[]>([]),recordingBytes=useRef(0),recordingLimitExceeded=useRef(false),recordingUrl=useRef<string|null>(null),recordingUnmounted=useRef(false);
  const generation=useRef(0),credential=useRef('');
@@ -128,7 +128,8 @@ export function Stream({endpoint,token,id,control=false,hotkeys=false,onControlS
   let safeEndpoint;try{safeEndpoint=configuredOrigin(endpoint);}catch(error){setStatus((error as Error).message);return;}
   const url=new URL(`/s/${id}`,safeEndpoint);url.protocol=url.protocol==='https:'?'wss:':'ws:';
   if(control)url.searchParams.set('control','1');
-  const ws=new WebSocket(url,['nsl1',`bearer.${token}`]);socket.current=ws;ws.binaryType='arraybuffer';
+  const protocols=['nsl1',`bearer.${token}`,...(admissionToken?[`admit.${admissionToken}`]:[])];
+  const ws=new WebSocket(url,protocols);socket.current=ws;ws.binaryType='arraybuffer';
   const ack=(g:number,s:number,receivedAt=performance.now())=>{if(ws.readyState===WebSocket.OPEN)ws.send(new Uint8Array(encodeAck(g,s,viewerWaitMs(receivedAt,performance.now()))).buffer);};
   const ackPending=()=>{for(const receipt of pending.values())ack(receipt.generation,receipt.sequence,receipt.receivedAt);pending.clear();};
   const fail=(message:string)=>{failed=true;setStatus(message);ws.close();};
@@ -194,7 +195,7 @@ export function Stream({endpoint,token,id,control=false,hotkeys=false,onControlS
   target?.addEventListener('wheel',onWheel,{passive:false});
   window.addEventListener('blur',release);document.addEventListener('visibilitychange',hidden);
   return()=>{disposed=true;window.clearTimeout(reconnectTimer);release();onControlState?.(false);target?.removeEventListener('wheel',onWheel);window.removeEventListener('blur',release);document.removeEventListener('visibilitychange',hidden);ws.close();if(decoder.state!=='closed')decoder.close();credential.current='';generation.current=0;};
- },[endpoint,token,id,control,retry,onControlState,onControlEnded]);
+ },[endpoint,token,id,admissionToken,control,retry,onControlState,onControlEnded]);
  useEffect(()=>{
   if(!hotkeys)return;
   const onKey=(event:KeyboardEvent)=>{
@@ -232,7 +233,7 @@ export function Stream({endpoint,token,id,control=false,hotkeys=false,onControlS
  return <div className={`stream-wrap${viewMode==='fill'?' is-fill':''}${viewMode==='actual'?' is-actual':''}`}>
   <div className={sessionStyles.stage}>
    <canvas ref={canvas} tabIndex={0} className={control&&!drawing?sessionStyles.controlTarget:undefined} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
-   <SessionTools endpoint={endpoint} token={token} chatOpen={chatOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)}/>
+   <SessionTools endpoint={endpoint} token={token} admissionToken={admissionToken} chatOpen={chatOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)}/>
   </div>
   {status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}
   <Toolbar className={sessionStyles.toolbar} aria-label="Session tools">

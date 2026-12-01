@@ -6,7 +6,7 @@ export function createHostClient({fetch:send=globalThis.fetch,timeout=10000,pair
  let credentials=null,generation=0,active=null;
  const aborted=()=>new DOMException('The host connection changed.','AbortError');
  function cancel(){generation++;credentials=null;active?.controller.abort();active=null;}
- async function request(action,control,{background=false}={}){
+ async function request(action,controlOrPayload,{background=false}={}){
   if(!credentials)throw Error('Connect your Windows host first.');
   if(active){
    if(background)return null;
@@ -17,10 +17,11 @@ export function createHostClient({fetch:send=globalThis.fetch,timeout=10000,pair
   const pending={controller,background};active=pending;
   const timer=setTimeout(()=>controller.abort(new DOMException('Gateway request timed out.','TimeoutError')),timeout);
   try{
+   const bodyPayload=action?(controlOrPayload&&typeof controlOrPayload==='object'?{action,...controlOrPayload}:{action,control:controlOrPayload}):undefined;
    const response=await send(new URL('/host',current.endpoint),{
     method:action?'POST':'GET',cache:'no-store',redirect:'error',signal:controller.signal,
     headers:{Authorization:'Bearer '+current.secret,'Content-Type':'application/json'},
-    ...(action?{body:JSON.stringify({action,control})}:{})
+    ...(bodyPayload?{body:JSON.stringify(bodyPayload)}:{})
    });
    let data;
    try{data=await response.json();}catch{throw Error('The gateway did not return JSON. Check the gateway URL and HTTPS tunnel.');}

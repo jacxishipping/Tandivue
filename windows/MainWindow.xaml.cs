@@ -28,7 +28,8 @@ public sealed partial class MainWindow : Window
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating, startingUp;
     string share = "", activeEndpoint = "https://streaming.jacxilabs.com", dashboardPairing = "";
-    int guestCount;
+    int guestCount, lobbyCount;
+    sealed record LobbyGuestItem(string Id, string Name);
 
     public MainWindow()
     {
@@ -47,6 +48,7 @@ public sealed partial class MainWindow : Window
         CaptureDisplay.ItemsSource = displays;
         CaptureDisplay.SelectedItem = displays.First(display => display.DeviceName == saved.OutputDevice);
         Control.IsEnabled = false;
+        WaitingRoom.IsEnabled = false;
         Pause.IsEnabled = false;
         EndSession.IsEnabled = false;
         CopyLink.IsEnabled = false;
@@ -279,13 +281,19 @@ public sealed partial class MainWindow : Window
         finally { startup.Dispose(); startup = null; startingUp = false; UpdateStartButton(); }
     }
 
-    async Task Act(string action, bool? control = null, CancellationToken cancellation = default)
+    async Task Act(string action, bool? control = null, bool? enabled = null, string? guestId = null, CancellationToken cancellation = default)
     {
         await commands.WaitAsync(cancellation);
         updating = true;
         try
         {
-            using var response = await http.PostAsJsonAsync($"{GatewayHttp}/host", new { action, control }, cancellation);
+            object payload = action switch
+            {
+                "waitingRoom" => new { action, enabled },
+                "admit" or "deny" or "kick" => new { action, guestId },
+                _ => new { action, control }
+            };
+            using var response = await http.PostAsJsonAsync($"{GatewayHttp}/host", payload, cancellation);
             var text = await response.Content.ReadAsStringAsync(cancellation);
             if (!response.IsSuccessStatusCode) throw new InvalidOperationException(HostStartup.Failure(text, "", "The gateway could not complete this command."));
             using var document = JsonDocument.Parse(text);
@@ -318,11 +326,13 @@ public sealed partial class MainWindow : Window
     {
         if (session.GetProperty("id").ValueKind == JsonValueKind.Null)
         {
-            share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0;
+            share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0; lobbyCount = 0;
             UpdateStartButton();
             CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; EndSession.IsEnabled = false;
             Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
-            Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
+            LobbyGuests.ItemsSource = Array.Empty<LobbyGuestItem>();
+            LobbyCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
+            Control.IsOn = false; Control.IsEnabled = false; WaitingRoom.IsOn = false; WaitingRoom.IsEnabled = false; Pause.IsEnabled = false; Pause.Content = "Pause sharing";
             Status.Severity = InfoBarSeverity.Informational;
             Status.Title = "Not sharing"; Status.Message = "Start sharing to invite a guest.";
             return;
@@ -344,15 +354,23 @@ public sealed partial class MainWindow : Window
             QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         }
         UpdateStartButton();
-        Control.IsEnabled = true; Pause.IsEnabled = true; EndSession.IsEnabled = true;
+        Control.IsEnabled = true; WaitingRoom.IsEnabled = true; Pause.IsEnabled = true; EndSession.IsEnabled = true;
         CopyLink.IsEnabled = true; OpenViewer.IsEnabled = true;
         Control.IsOn = session.GetProperty("control").GetBoolean();
+        WaitingRoom.IsOn = session.TryGetProperty("waitingRoom", out var waitingProp) && waitingProp.ValueKind == JsonValueKind.True;
         bool paused = session.GetProperty("paused").GetBoolean();
         Pause.Content = paused ? "Resume sharing" : "Pause sharing";
         Status.Severity = InfoBarSeverity.Success;
         Status.Title = paused ? "Sharing paused" : "Sharing your desktop";
         var localOnly = HostStartup.IsLoopback(new Uri(activeEndpoint).Host);
         Status.Message = paused ? "Guests cannot see your screen." : localOnly ? "This link works only on this computer. Set an HTTPS public gateway URL for guests on other devices." : "Only people with your private link can join.";
+        var lobby = session.TryGetProperty("lobby", out var lobbyProp) && lobbyProp.ValueKind == JsonValueKind.Array
+            ? lobbyProp.EnumerateArray().Select(g => new LobbyGuestItem(g.GetProperty("id").GetString()!, g.GetProperty("name").GetString()!)).ToArray()
+            : Array.Empty<LobbyGuestItem>();
+        LobbyGuests.ItemsSource = lobby;
+        LobbyCard.Visibility = lobby.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        if (lobby.Length > lobbyCount) tray.ShowBalloonTip(3000, "Tandivue", $"{lobby[^1].Name} is waiting for approval.", System.Windows.Forms.ToolTipIcon.Info);
+        lobbyCount = lobby.Length;
         var viewers = session.GetProperty("viewers").EnumerateArray().Select(v => v.GetProperty("name").GetString() + (v.GetProperty("controlling").GetBoolean() ? " - Controlling" : " - Watching")).ToArray();
         Guests.ItemsSource = viewers.Length > 0 ? viewers : new[] { "Waiting for your first guest" };
         if (viewers.Length > guestCount) tray.ShowBalloonTip(3000, "Tandivue", "A guest joined your session.", System.Windows.Forms.ToolTipIcon.Info);
@@ -390,13 +408,15 @@ public sealed partial class MainWindow : Window
             try { await RunRelay(CancellationToken.None, "down", "--name", relayName); ownsEngine = false; }
             catch (Exception ex) { failure = ex; }
         }
-        share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0;
+        share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0; lobbyCount = 0;
         UpdateStartButton();
         var wasUpdating = updating;
         updating = true;
-        Control.IsOn = false; Control.IsEnabled = false; Pause.IsEnabled = false; EndSession.IsEnabled = false;
+        Control.IsOn = false; Control.IsEnabled = false; WaitingRoom.IsOn = false; WaitingRoom.IsEnabled = false; Pause.IsEnabled = false; EndSession.IsEnabled = false;
         CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; Pause.Content = "Pause sharing";
         updating = wasUpdating;
+        LobbyGuests.ItemsSource = Array.Empty<LobbyGuestItem>();
+        LobbyCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
         Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
         dashboardPairing = "";
         UpdateDashboardPairingUi();
@@ -405,10 +425,10 @@ public sealed partial class MainWindow : Window
         if (failure != null) ShowError(failure);
     }
 
-    async Task<bool> SafeAction(string action, bool? control = null)
+    async Task<bool> SafeAction(string action, bool? control = null, bool? enabled = null, string? guestId = null)
     {
         if (bridge == null || starting is { IsCompleted: false } || closing) return false;
-        try { await Act(action, control); return true; }
+        try { await Act(action, control, enabled, guestId); return true; }
         catch (Exception ex) { ShowError(ex); return false; }
     }
     async Task EndSharing() { startup?.Cancel(); if (starting != null) await starting; await Stop(); }
@@ -439,6 +459,28 @@ public sealed partial class MainWindow : Window
             Control.IsOn = !desired;
             updating = wasUpdating;
         }
+    }
+    async void WaitingRoom_Toggled(object sender, RoutedEventArgs e)
+    {
+        if (updating) return;
+        var desired = WaitingRoom.IsOn;
+        if (!await SafeAction("waitingRoom", enabled: desired))
+        {
+            var wasUpdating = updating;
+            updating = true;
+            WaitingRoom.IsOn = !desired;
+            updating = wasUpdating;
+        }
+    }
+    async void AdmitGuest_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && !string.IsNullOrEmpty(id))
+            await SafeAction("admit", guestId: id);
+    }
+    async void DenyGuest_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is FrameworkElement { Tag: string id } && !string.IsNullOrEmpty(id))
+            await SafeAction("deny", guestId: id);
     }
     async void Pause_Click(object sender, RoutedEventArgs e) => await SafeAction("pause");
     async void End_Click(object sender, RoutedEventArgs e) => await EndSharing();
