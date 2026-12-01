@@ -117,6 +117,7 @@ export function viewerWaitMs(receivedAt,now){
 export function classifyClose(code,opened,control){
  if(code===4002)return {reconnectViewOnly:false,retry:false,message:'Sharing is paused by the host.'};
  if(code===4004)return {reconnectViewOnly:false,retry:false,message:'This sharing session has ended or expired.'};
+ if(code===4006)return {reconnectViewOnly:false,retry:false,message:'You were removed from this session by the host.'};
  if(control&&(!opened||code===4001||code===4005)){
   return {reconnectViewOnly:true,retry:false,message:'Control is unavailable or was revoked. Reconnecting in view-only mode.'};
  }

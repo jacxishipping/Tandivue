@@ -292,6 +292,67 @@
   font-size: 11px;
 }
 
+.dropzone {
+  margin: 10px 12px 6px;
+  padding: 12px;
+  border: 1px dashed #40464b;
+  border-radius: 8px;
+  background: #101315;
+  display: grid;
+  gap: 8px;
+  justify-items: center;
+  text-align: center;
+  font-size: 11px;
+  color: #aab0b5;
+}
+
+.dropzoneActive {
+  border-color: #bcf49b;
+  background: #1b241d;
+}
+
+.dropzone button {
+  padding: 6px 10px;
+  font-size: 11px;
+  background: #bcf49b;
+  border-color: #bcf49b;
+  color: #17200f;
+}
+
+.fileRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 2px;
+  border-bottom: 1px solid #2a2e32;
+}
+
+.fileMeta {
+  min-width: 0;
+  display: grid;
+  gap: 3px;
+}
+
+.fileMeta strong {
+  font-size: 12px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fileMeta small {
+  font-size: 10px;
+  color: #92999f;
+}
+
+.fileRow button {
+  padding: 5px 9px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
 @media (max-width: 550px) {
   .chat {
     top: 8px;

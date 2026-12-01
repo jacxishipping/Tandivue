@@ -2,6 +2,7 @@ import { pathToFileURL } from 'node:url';
 import { configuredOrigin } from './origin.mjs';
 import { AGENT_PATH, parseStreamFrame, rpc, streamFrame } from './agent-wire.mjs';
 import { hostRegistration } from './host-identity.mjs';
+import { createWindowsRichClipboard } from './windows-clipboard.mjs';
 const token = process.env.HOST_TOKEN;
 if (!token || token.length < 32) throw Error('HOST_TOKEN must contain at least 32 characters');
 const gateway = configuredOrigin(process.env.GATEWAY_URL || process.env.PUBLIC_BRIDGE_URL, 'GATEWAY_URL');
@@ -11,6 +12,7 @@ const engineToken = process.env.ENGINE_TOKEN || '';
 const { createClient } = await import('screen-relay');
 const { WebSocket } = await import('ws');
 const client = createClient({ url: engine, token: engineToken, timeout: 5000 });
+const richClipboard = createWindowsRichClipboard();
 const streams = new Map();
 
 function gatewayWsUrl() {
@@ -33,6 +35,15 @@ async function handleRpc(ws, msg) {
     } else if (msg.op === 'setClipboard') {
       if (typeof msg.text !== 'string' || msg.text.includes('\0')) throw Object.assign(new Error('Invalid clipboard text'), { status: 400 });
       await client.setClipboard(msg.text);
+      reply({ ok: true });
+    } else if (msg.op === 'clipboardRich') {
+      const dataBase64 = await richClipboard.readImage();
+      reply(dataBase64 ? { type: 'image/png', dataBase64 } : {});
+    } else if (msg.op === 'setClipboardRich') {
+      if (msg.type !== 'image/png' || typeof msg.dataBase64 !== 'string') {
+        throw Object.assign(new Error('Clipboard image must be a base64 PNG'), { status: 400 });
+      }
+      await richClipboard.writeImage(msg.dataBase64);
       reply({ ok: true });
     } else if (msg.op === 'openStream') {
       const target = new URL(msg.control ? '/stream?take=1' : '/stream?view=1', engine);

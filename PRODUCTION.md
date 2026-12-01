@@ -1,270 +1,358 @@
-# Tandivue production plan
+# Tandivue Production Guide
 
-This is the finish line for Tandivue as a production screen-sharing product. A release is done when a person who does not have this git checkout can install a signed Windows host, pair it to the dashboard, and run a live session that includes the desktop picture, exclusive control, chat, annotations, microphone audio, and a recording of what the guest saw and heard.
+Consolidated architecture, deployment, security, monitoring, and operations reference for running **Tandivue** in production.
 
-The product name is Tandivue. The Windows project and C# namespace stay `ScreenShare.Host`. The executable is `Tandivue.Host.exe`.
+---
 
-Related docs: [README.md](README.md), [docs/SECURITY-SAAS.md](docs/SECURITY-SAAS.md), [docs/OPS-TIER2.md](docs/OPS-TIER2.md), [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md).
+## 1. Architecture & Topology
 
-## Definition of done
+The default production layout runs both the Next.js web dashboard/viewer and the edge WebSocket gateway on a single Linux VPS (Ubuntu EC2) behind Nginx with Let's Encrypt TLS. Windows 11 hosts connect outbound to the edge gateway via `bridge/host-agent.mjs`—no inbound firewall rules or local Cloudflare tunnel are required on the Windows PC.
 
-All of the following are true on a tagged release:
-
-1. The signed installer runs on a clean Windows 11 x64 desktop and does not need the git repository, a manual Node install, or a first-run compiler.
-2. **Start sharing** reaches “Sharing your desktop” and stays there. `GET https://streaming.jacxilabs.com/ready` shows the host agent connected.
-3. A second computer, using Chrome or Edge, joins from the dashboard pairing code, sees the real desktop, and can take exclusive control when the host allows it.
-4. Chat, annotations, clipboard, mute, and host/guest microphones work between the Windows app and the guest while the share is up.
-5. **Record** produces a WebM that contains the shared picture, the drawings on it, and the microphone audio from that session.
-6. Ending the session, closing the app, or crashing the gateway leaves ports 8080 and 8090 free and makes the old viewer link fail.
-7. `npm test`, web typecheck, the native checks, `./scripts/test-native-ui.ps1 -LiveCapture`, and `.github/workflows/validate.yml` are green on the tag.
-8. Dashboard login is on, unauthenticated internet `POST /pair` returns 403, and the ops alerts in [docs/OPS-TIER2.md](docs/OPS-TIER2.md) are delivering.
-
-## What this release includes
-
-- One Windows desktop, chosen in the host, shared through screen-relay 0.1.5 (or a later pinned release that still speaks the same H.264 session protocol).
-- Edge gateway on `streaming.jacxilabs.com` and the dashboard on `tandivue.jacxilabs.com`.
-- Pairing code `XXXX-XXXX`, plus the existing advanced host-key path.
-- View-only and one controlling guest at a time.
-- Pause, resume, end, QR invite, guest list, tray actions.
-- Session chat, live annotations, clipboard (4 KiB, controller only).
-- Microphone for the host and for each guest, with mute.
-- Desktop audio when the pinned screen-relay build reports audio capture. Until that build exists, the release still ships microphones and says so in the UI.
-- Local recording in the guest browser of picture, drawings, and session mics.
-- Signed installer, offline engine bundle, health checks, audit logs, and rollback.
-
-## What a later release owns
-
-Waiting rooms, scheduled meetings, account directories, multi-host meetings, window picking, Firefox and Safari decoders, and a managed NAT path that replaces the edge gateway. Those are real products of their own. They are not required to call this release complete.
-
-## System as it ships
+| Hostname (default) | Role | Upstream (loopback) | Systemd Service |
+|---|---|---|---|
+| `tandivue.jacxilabs.com` | Next.js dashboard + `/s/[id]` viewer + `/api/pair` BFF | `http://127.0.0.1:3000` | `tandivue-web` |
+| `streaming.jacxilabs.com` | Edge gateway (HTTP API, `/pair`, `/_agent`, viewer WSS) | `http://127.0.0.1:8090` | `tandivue-gateway` |
 
 ```text
-Windows host
-  screen-relay engine     127.0.0.1:8080   H.264 desktop, input, clipboard
-  host-agent.mjs          outbound WSS     wss://streaming.jacxilabs.com/_agent
-Edge gateway              streaming.jacxilabs.com
-  /host /activity /clipboard /pair /s/:id /_agent /health /ready /metrics
-Dashboard + viewer        tandivue.jacxilabs.com
-  Next.js 15, guest page /s/[id], token in the URL fragment
+Windows 11 Host
+  Tandivue.Host.exe ──► screen-relay engine (:8080, loopback only)
+                    ──► bridge/host-agent.mjs ──► wss://streaming.jacxilabs.com/_agent
+
+Browser (Operator)
+  https://tandivue.jacxilabs.com/         (authenticated dashboard)
+  POST /api/pair                          (BFF injects X-Pairing-Service-Key → edge POST /pair)
+
+Browser (Guest)
+  https://tandivue.jacxilabs.com/s/<id>#<token>
+  wss://streaming.jacxilabs.com/...       (H.264 WebCodecs stream, chat, annotations, control)
 ```
 
-The viewer decodes Annex B H.264 with WebCodecs onto a canvas. Input frames use sequence 0 and the stream generation. The edge accepts a host only when `X-Agent-Registration-Secret` matches and, when set, `GATEWAY_TENANT_ID` matches. Secrets stay in `/etc/tandivue/gateway.env`, `/etc/tandivue/web.env`, and the host environment. They are never written into `connection.json` or the viewer URL.
+> **Alternative layouts:**
+> - **Local PC gateway + Cloudflare Tunnel:** Run the gateway locally on Windows and expose `http://127.0.0.1:8090` via `cloudflared` (see `config/cloudflared-streaming.example.yml` and `scripts/cloudflared-streaming.ps1`).
+> - **Vercel web hosting:** Deploy `web/` with **Root Directory = `web`** and **Include source files outside of the Root Directory in the Build Step** enabled (required because `web/` imports `bridge/origin.mjs`). The gateway must remain on a persistent host—Vercel Functions do not proxy persistent WebSocket streams.
 
-## Current gaps
+---
 
-These are the reasons the product is not production-complete today.
+## 2. Infrastructure Prerequisites
 
-| Area | What the code does now | Production behavior |
+### Server (Ubuntu EC2 / VPS)
+- **OS:** Ubuntu Linux (22.04/24.04 LTS) with `ubuntu` deploy user and `sudo` privileges.
+- **Sizing:** Minimum `t3.small` recommended (the deploy script provisions a 2 GiB `/swapfile` automatically for small instances during Next.js builds).
+- **Runtime:** Node.js `>= 22`, Nginx, `certbot` + `python3-certbot-nginx`, `curl`, `openssl` (installed automatically by `scripts/deploy-ec2-remote.sh` if missing).
+- **Network / Security Group:**
+  - Allow inbound **TCP 80** (HTTP / ACME redirect) and **TCP 443** (HTTPS / WSS).
+  - Restrict **TCP 22** (SSH) to operator IPs or CI deploy access.
+  - **Never** expose ports `3000`, `8080`, or `8090` publicly; all backend services bind to `127.0.0.1`.
+
+### DNS & TLS
+Create `A` records pointing both hostnames to the VPS public IP before issuing TLS certificates:
+- `tandivue.jacxilabs.com` → `<VPS_PUBLIC_IP>`
+- `streaming.jacxilabs.com` → `<VPS_PUBLIC_IP>`
+
+> The web origin and gateway origin **must be distinct hostnames** and use `https://` in production. Plain HTTP is accepted only for loopback development.
+
+---
+
+## 3. Secrets & Environment Configuration
+
+Generate 256-bit hex secrets on a trusted machine or the VPS:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
+```
+
+Never commit real secrets to Git. Keep all production env files under `/etc/tandivue/` with `chmod 600`.
+
+### 3.1 Edge Gateway (`/etc/tandivue/gateway.env`)
+Template: `scripts/gateway.env.example`
+
+| Variable | Required | Description |
 |---|---|---|
-| Published host | `dist/tandivue-windows-x64/Tandivue.Host.exe` starts the engine, then the edge rejects the agent because that build does not send the registration secret. Sharing stops after about 45 seconds. | The exe, `host-agent.mjs`, and `host-identity.mjs` are one signed build. Missing secret or tenant is shown before the engine starts. |
-| Registration source | `bridge/host-identity.mjs` can read `TANDIVUE_AGENT_REGISTRATION_SECRET` and `TANDIVUE_GATEWAY_TENANT_ID`. The published exe predates that file. | Installer writes those variables. The host reads them. |
-| Chat | `web/components/session-tools.tsx` posts to `/activity` and polls every 2.5 seconds. The Windows window has no thread. Names over 32 characters are rejected by `bridge/server.mjs` even though the field allows 40. | Push delivery. Same thread on the host and every guest. One name limit. |
-| Annotations | Strokes are stored on the session and pulled on the same poll. | A stroke is visible on the other side while the pointer is moving. |
-| Record | `web/components/stream.tsx` records the canvas with `MediaRecorder`. The button stays disabled while the status string is set. The file is picture only. | Enabled after the first decoded frame. File includes drawings and mic audio. |
-| Microphones | No mic control. The live engine reports `"audio": false`. | Mute control on the host and the guest. Opus audio on the session. Each side hears the other. |
-| Desktop audio | No capture path. | Included when the pinned engine reports an audio capability. The UI states when it is unavailable. |
-| Install | Portable zip. First engine setup can compile screen-relay and needs a network. The exe is unsigned. | Signed installer, bundled engine, Start menu entry, no repo on disk. |
-| Proof | Gateway tests and native startup checks pass. Live decode, control, clipboard, and a second machine are still manual and unrecorded. | The checklist in this file is filled in for the tag. |
-| CI | `.github/workflows/validate.yml` exists and has not been confirmed green from this workspace. | Required on `main` and on the release tag. |
+| `GATEWAY_ROLE` | Yes | Must be `edge` on the VPS. |
+| `GATEWAY_BIND` | Yes | `127.0.0.1` (Nginx terminates TLS). |
+| `GATEWAY_PORT` | Yes | `8090`. |
+| `WEB_ORIGIN` | Yes | Exact dashboard origin, e.g. `https://tandivue.jacxilabs.com`. |
+| `PUBLIC_BRIDGE_URL` | Yes | Exact gateway origin, e.g. `https://streaming.jacxilabs.com`. |
+| `PAIRING_SERVICE_KEY` | Yes | Shared secret with Next.js (`web.env`); never exposed to browsers. |
+| `AGENT_REGISTRATION_SECRET` | Yes | Shared secret required on `/_agent` WebSocket upgrades from Windows hosts. |
+| `GATEWAY_TENANT_ID` | Recommended | Tenant shard identifier; must match `TANDIVUE_GATEWAY_TENANT_ID` on Windows hosts. |
+| `PAIRING_TTL_MS` | Optional | Pairing code lifetime in ms (default `900000` = 15 min). |
+| `METRICS_TOKEN` | Optional | Bearer / `X-Metrics-Token` secret protecting `GET /metrics`. |
 
-## 1. Host startup
+### 3.2 Web Application (`/etc/tandivue/web.env`)
+Template: `scripts/web.env.example`
 
-Files: `windows/MainWindow.xaml.cs`, `windows/HostStartup.cs`, `bridge/host-agent.mjs`, `bridge/host-identity.mjs`, `scripts/publish-windows.ps1`.
+| Variable | Required | Description |
+|---|---|---|
+| `DASHBOARD_AUTH_MODE` | Yes | `basic`, `jwt`, or `trusted-header` (`off` is dev-only). |
+| `DASHBOARD_AUTH_USER` / `DASHBOARD_AUTH_PASSWORD` | If `basic` | Basic auth credentials. Also synced to `/etc/tandivue/dashboard.htpasswd` for Nginx on deploy. |
+| `OIDC_JWKS_URL`, `OIDC_ISSUER`, `OIDC_AUDIENCE` | If `jwt` | OIDC / JWT verification settings (Auth0, Clerk, Entra ID, etc.). |
+| `DASHBOARD_AUTH_TRUSTED_HEADER` | If `trusted-header` | Identity header from oauth2-proxy / Cloudflare Access (default `x-forwarded-email`). |
+| `PUBLIC_BRIDGE_URL` | Yes | Edge gateway HTTPS origin used by server-side `/api/pair`. |
+| `WEB_ORIGIN` | Yes | Public dashboard HTTPS origin. |
+| `PAIRING_SERVICE_KEY` | Yes | Must match `/etc/tandivue/gateway.env`. |
+| `BUILD_SHA` | Optional | Exposed by `GET /api/health` for deploy verification. |
 
-Work:
+> `web/middleware.ts` protects `/` and `/api/pair`. The viewer route `/s/*` and `/api/health` remain publicly accessible so guests with a capability link can join and monitors can probe health.
 
-- Republish so the executable and the agent scripts are the same commit. `scripts/publish-windows.ps1` must copy `host-identity.mjs` with the other bridge files.
-- On launch, resolve the registration secret and tenant from the process environment. If the edge deployment requires them and they are empty, show that on the status bar and leave **Start sharing** enabled only after the operator fixes the setting. Do not start screen-relay first.
-- Pass `AGENT_REGISTRATION_SECRET` and `GATEWAY_TENANT_ID` into the agent process. Keep the `TANDIVUE_` fallback in `hostRegistration()` for older hosts.
-- Surface agent stderr when the WebSocket upgrade is refused. The status text names registration, tenant mismatch, or gateway unreachable. It does not tell the operator to check port 8090 when the public gateway is the edge.
-- Keep one named relay per process. Closing the window during startup still cancels the child and stops that relay.
-- Desktop Duplication failure stays a hard stop with the existing message. A locked, service, or capture-less session does not create a share.
+### 3.3 Managed Windows Hosts (Machine / MDM Environment)
+Configure on host PCs running `Tandivue.Host.exe` (restart app after changing):
 
-Done when a clean start against `https://streaming.jacxilabs.com` stays in “Sharing your desktop,” and `/ready` reports `agentsConnected: 1` until the app exits.
-
-## 2. Chat
-
-Files: `bridge/server.mjs`, `web/components/session-tools.tsx`, `web/lib/participant.mjs`, `windows/MainWindow.xaml`, `windows/MainWindow.xaml.cs`.
-
-The session object already stores `messages` (id, name, text, createdAt), capped at 100, with a 1,000-character body. Keep that store. Change delivery.
-
-- Add a session event on the existing guest WebSocket and on the host agent socket: `message.created`. The edge fans a new message out to every connected viewer and to the host agent. Polling remains as a catch-up every 15 seconds, not the live path.
-- Use one name limit of 40 characters in the viewer, the Windows app, and `POST /activity`. Reject control characters. Collapse whitespace the way `sanitizeParticipantName` already does.
-- Windows host panel: list, composer, and the same display name field. Send with the host bearer token. Receive `message.created` from the agent and append it.
-- Guest panel: keep the current composer. Append pushed messages without waiting for the poll. Deduplicate by `id`.
-- End session, gateway restart, and host disconnect clear the list. Nothing is written to disk.
-
-Done when a line typed on Windows appears in the guest, and the reply appears on Windows, without a manual refresh.
-
-## 3. Annotations
-
-Files: `web/components/session-tools.tsx`, `bridge/server.mjs`, the same event path as chat.
-
-- On pointer-up, the stroke is already posted. Also emit the in-progress points on a short interval (about 50 ms) as `annotation.draft`, and the finished stroke as `annotation.created`.
-- Other viewers draw the draft in the sender’s color and replace it with the stored stroke on `annotation.created`.
-- The host window shows the same overlay on a preview thumbnail once section 6 has a preview. Until then, the Windows app lists “Guest is drawing” only if a preview is too large to ship in the same change. Prefer the thumbnail.
-- Keep the existing limits: colors `#f8c56a`, `#f3736c`, `#7ab8ff`, 2–256 normalized points, 100 stored strokes.
-- Clear annotations still uses `DELETE /activity`.
-
-Done when a guest stroke is visible on the other open viewer while the pointer is still down, and the finished stroke survives a poll.
-
-## 4. Microphones
-
-The H.264 desktop stream stays video. Voice is a second channel on the session that already exists. Do not open a second public port.
-
-### Protocol
-
-- Opus frames inside a binary session message with a distinct type byte, separate from screen input (type 3) and ACK (type 2). Document the byte in `bridge/agent-wire.mjs` and reject unknown types as today.
-- Each sender has a track id: `host` or the viewer peer id.
-- Frames are 20 ms. Drop a frame if the outbound buffer is already past 200 ms. Do not grow memory to “catch up” audio.
-- Mute sends no frames and sends a `mic.muted` event so the other side shows the muted state immediately.
-
-### Guest
-
-- **Mic** on the viewer toolbar in `web/components/stream.tsx`. Off until the person turns it on. `getUserMedia({ audio: true, video: false })` only after that click.
-- Play remote tracks through one `AudioContext`. The host track and each other guest are mixed. The local mic is not played back.
-- Leaving the page, pausing the session, or ending it stops the tracks and closes the context.
-
-### Host
-
-- **Mic** on the Windows session card, off by default.
-- Capture with WASAPI in the host process. Encode Opus in the host process and send through `host-agent.mjs`.
-- Play guest tracks on the default output device. A guest who is muted disappears from the mix on the next `mic.muted`.
-- The host mic never goes to the edge except as Opus frames on the already authenticated agent socket.
-
-### Desktop audio
-
-- Read the engine capabilities object the host already requires at startup.
-- When `audio` is true, mix the captured desktop audio into the host send track and label the toggle **Desktop audio**.
-- When `audio` is false, the toggle is absent and the status line says the desktop has no audio capture. Microphones still work.
-
-### Limits
-
-- A viewer link is still the guest password, so a guest who has the link can hear the mics until the session ends. Say that next to the mic button.
-- No recording of mic audio to disk on the host. The only file is the guest’s explicit recording in section 5.
-- Pause closes mic tracks the same way it closes video sockets.
-
-Done when an unmuted host mic is heard in the guest, an unmuted guest mic is heard on Windows, and mute cuts that direction within one frame period.
-
-## 5. Recording
-
-Files: `web/components/stream.tsx`, `web/components/session-tools.tsx`.
-
-- Enable **Record screen** once a frame has been drawn. A connecting status must not leave the button disabled after the picture is up.
-- Record from a canvas that already has the annotation layer drawn, so the file matches the screen.
-- Add the mixed remote-and-local-playback audio (everything the guest hears, plus the guest mic if it is unmuted) onto the `MediaRecorder` stream.
-- Keep the 512 MiB cap, the WebM mime selection, and the download button.
-- The button label and the finished toast name what is in the file: screen, drawings, and microphone audio. When desktop audio is absent, the toast says that too.
-- Stopping the share, navigating away, or hitting the size cap stops the recorder and still offers the partial file unless the cap path already discarded it. Keep the current discard-on-cap behavior and say why.
-
-Done when a guest who spoke and drew during the take can download a WebM that contains that picture, that drawing, and that speech.
-
-## 6. Windows session window
-
-The host window is the operator’s console. Bring it up to the session the guest already has.
-
-- Chat column, mic toggle, desktop-audio toggle when the engine allows it, and the existing permission, pause, and end controls.
-- Guest list stays accurate, including who holds control and who is unmuted.
-- A small preview of the outgoing frame is optional and only from the engine’s authenticated screenshot or the same H.264 stream. Do not add a second capture API.
-- Tray: open, mute, pause, end, exit. Closing the window still shuts the share down. Minimizing to the tray can ship in the same release if the close path remains the one that stops the engine.
-
-## 7. Installer and signing
-
-- Pin the screen-relay engine binary inside the install directory. **Start sharing** must not download MSYS2, run winget, or compile on first use.
-- Authenticode-sign `Tandivue.Host.exe` and the installer. The certificate thumbprint is a release secret, not a repo file.
-- The installer sets `TANDIVUE_WEB_ORIGIN`, `TANDIVUE_GATEWAY_URL`, `TANDIVUE_AGENT_REGISTRATION_SECRET`, and `TANDIVUE_GATEWAY_TENANT_ID` for the machine or the user, creates the Start menu entry, and removes them on uninstall.
-- `./scripts/publish-windows.ps1 -Version <tag> -Zip` remains the folder layout the installer packs. The zip checksum is the GitHub Release checksum.
-- Tag `v*` runs `.github/workflows/release-windows.yml` and uploads that signed archive. A release is blocked when the workflow’s PRI check or the native smoke test fails.
-
-Done when a clean Windows user installs from the release asset, starts the app from the Start menu, and completes section 1 without a developer shell.
-
-## 8. Web and edge production
-
-- `DASHBOARD_AUTH_MODE` is `basic` for a private pilot or `jwt` for a real login. `off` is only for local development.
-- `PAIRING_SERVICE_KEY` stays on the Next server and the edge. The browser calls `POST /api/pair` only.
-- From the public internet, `POST /pair` without that server-side key returns 403. A used code returns 404 the second time.
-- Viewer `/s/*` stays open so a link still joins. The link token remains in the fragment.
-- Security headers and the development-only `unsafe-eval` CSP stay as they are. Production `script-src` does not add `unsafe-eval`.
-- Redeploy with `scripts/deploy-ec2-remote.sh`. Prove `scripts/rollback-ec2.sh` once on a backup tarball and record the result in the release notes.
-- Alerts from [docs/OPS-TIER2.md](docs/OPS-TIER2.md) are actually sending: health every 2 minutes, `pair_fail`, `agent_reject`, `host_rate_limit`, and certificate expiry inside 30 days.
-
-## 9. Security for the new media
-
-Update [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) in the same change that adds mics.
-
-- Microphone audio and recordings are assets, next to desktop pixels and clipboard text.
-- Opus frames travel only on the authenticated viewer socket or the authenticated agent socket. They use the same origin check and bearer token as video.
-- A guest cannot publish audio before the host has an active session, and cannot publish after pause or end.
-- The recording file is created only in the guest browser, only after **Record screen**, and is not uploaded.
-- Chat text stays in gateway memory for the session lifetime and is covered by the existing size and rate limits.
-- Logs continue to hash tokens, pairing codes, and addresses. They do not log message bodies, clipboard text, or audio.
-- External check before the tag: pairing brute force, `/_agent` without the registration secret, session-token replay, CORS from a foreign origin, clipboard without the controller credential, and a viewer socket sending mic frames after the session ended.
-
-## 10. Tests
-
-Add tests next to the behavior, in the style of `bridge/*.test.mjs` and `tests/native`.
-
-| Check | Where |
+| Variable | Purpose |
 |---|---|
-| `hostRegistration` reads explicit vars first, then `TANDIVUE_` vars | `bridge/host-identity.test.mjs` (already present) |
-| Edge rejects an agent with no registration secret and with the wrong tenant | `bridge/saas-edge.test.mjs` |
-| `message.created` reaches a second viewer and the host socket, and a 41-character name is rejected | new activity test |
-| Annotation draft and created events, then `DELETE /activity` | same |
-| Mic frames from a non-controller are forwarded, frames after pause are dropped, mute event is forwarded | new audio test using the fixture engine |
-| Record button enablement is a pure function of “a frame has been drawn” and `MediaRecorder` support | small unit next to the viewer helpers |
-| Native UI: start, missing registration secret, mic control present and off, end | `scripts/test-native-ui.ps1` |
+| `TANDIVUE_WEB_ORIGIN` | Override saved web origin (default `https://tandivue.jacxilabs.com`). |
+| `TANDIVUE_GATEWAY_URL` | Override saved gateway URL (default `https://streaming.jacxilabs.com`). |
+| `TANDIVUE_AGENT_REGISTRATION_SECRET` | Must match `AGENT_REGISTRATION_SECRET` on the edge gateway. |
+| `TANDIVUE_GATEWAY_TENANT_ID` | Must match `GATEWAY_TENANT_ID` when tenant sharding is enabled. |
 
-Commands for the tag:
+### 3.4 Alerting & SIEM (`/etc/tandivue/alert.env`, `/etc/tandivue/siem.env`)
+- **`alert.env`** (template `scripts/alert.env.example`): `WEB_DOMAIN`, `STREAM_DOMAIN`, `CERT_WARN_DAYS=30`, `ALERT_WEBHOOK_URL` (Slack / PagerDuty / generic JSON), optional `ALERT_WEBHOOK_TOKEN`.
+- **`siem.env`** (template `scripts/siem.env.example`): `SIEM_HTTP_ENDPOINT`, `SIEM_HTTP_TOKEN` (used by Vector to ship `tandivue-gateway` and `tandivue-web` journal logs).
+
+---
+
+## 4. Deployment & Rollback
+
+### 4.1 First-Time Server Bootstrap
+1. Provision Ubuntu VPS, configure DNS `A` records, and open ports `80`/`443`.
+2. Run initial deploy (from GitHub Actions or workstation below).
+3. Populate secrets in `/etc/tandivue/gateway.env`, `/etc/tandivue/web.env`, and `/etc/tandivue/alert.env` (`chmod 600`).
+4. Issue Let's Encrypt TLS certificates (if not already present):
+   ```bash
+   sudo WEB_DOMAIN=tandivue.jacxilabs.com CERTBOT_EMAIL=ops@jacxilabs.com \
+     bash /opt/tandivue/scripts/configure-ec2-https.sh
+   sudo WEB_DOMAIN=tandivue.jacxilabs.com STREAM_DOMAIN=streaming.jacxilabs.com \
+     CERTBOT_EMAIL=ops@jacxilabs.com \
+     bash /opt/tandivue/scripts/configure-ec2-gateway.sh
+   ```
+5. Re-run `deploy-ec2-remote.sh` (or restart services) so `web.env` and `dashboard.htpasswd` are active:
+   ```bash
+   sudo systemctl restart tandivue-gateway tandivue-web nginx
+   ```
+
+### 4.2 Automated Deploy (GitHub Actions)
+Workflow: `.github/workflows/deploy-ec2.yml` (`workflow_dispatch`, serialized via concurrency group `deploy-ec2`).
+
+Configure these repository secrets and variables:
+
+| Name | Type | Description |
+|---|---|---|
+| `EC2_HOST` | Secret | VPS hostname or IP. |
+| `EC2_USER` | Secret | SSH username (e.g. `ubuntu`). |
+| `EC2_SSH_KEY` | Secret | Private SSH key (PEM). |
+| `METRICS_TOKEN` | Secret | Optional; enables `/metrics` check in post-deploy smoke test. |
+| `WEB_DOMAIN` | Variable | Optional override (default `tandivue.jacxilabs.com`). |
+| `STREAM_DOMAIN` | Variable | Optional override (default `streaming.jacxilabs.com`). |
+
+Trigger via **Actions → Deploy EC2 → Run workflow** (toggle `install_monitoring` as needed; defaults to `true`).
+
+### 4.3 Manual Deploy from Workstation
+```bash
+bash scripts/deploy-from-workstation.sh ubuntu@your-ec2-host ~/.ssh/key.pem
+```
+
+### 4.4 What `deploy-ec2-remote.sh` Does
+1. Ensures 2 GiB `/swapfile`, Nginx, `curl`, `certbot`, and Node.js 22+ are present.
+2. Archives existing `/opt/tandivue` to `/var/backups/tandivue-<YYYYMMDDHHMMSS>.tgz` (retains newest 5).
+3. Extracts `/tmp/tandivue-deploy.tgz`, runs `npm ci`, `npm --prefix web ci`, and `npm --prefix web run build` (`NODE_OPTIONS=--max-old-space-size=768`).
+4. Installs Nginx security headers (`/etc/nginx/snippets/tandivue-security-headers.conf`), rate limiting on `/pair` (`12r/m`, `burst=4`), and `tandivue` + `tandivue-streaming` vhosts (with 3600s WebSocket proxy timeouts).
+5. Syncs `/etc/tandivue/dashboard.htpasswd` if `DASHBOARD_AUTH_USER` and `DASHBOARD_AUTH_PASSWORD` are set.
+6. Writes and restarts `tandivue-web`, `tandivue-gateway`, and `nginx`, then verifies local `/api/health`, `/health`, and `/ready`.
+
+### 4.5 Rollback
+Restore the latest pre-deploy archive (or specify a tarball path):
+
+```bash
+sudo bash /opt/tandivue/scripts/rollback-ec2.sh
+# Or target a specific snapshot:
+sudo bash /opt/tandivue/scripts/rollback-ec2.sh /var/backups/tandivue-20261129120000.tgz
+```
+
+> Both systemd units use `Restart=on-failure` (`RestartSec=5`). Restarting `tandivue-gateway` drains and closes active sessions because session state is in memory; hosts must click **Start sharing** again after a restart or rollback.
+
+---
+
+## 5. Windows Host Release & Distribution
+
+### Automated Release (GitHub Actions)
+Pushing a `v*` semver tag (e.g. `v0.1.0`) or dispatching `.github/workflows/release-windows.yml` on `windows-latest`:
+1. Runs `npm test`, `./scripts/node-runtime.test.ps1`, and `tests/native/NativeChecks.csproj`.
+2. Builds a self-contained portable x64 archive via `./scripts/publish-windows.ps1 -Version <X.Y.Z> -Zip`.
+3. Publishes `Tandivue-<version>-windows-x64.zip` and `Tandivue-<version>-windows-x64.zip.sha256` to GitHub Releases.
+
+### Local Portable Build
+```powershell
+./scripts/publish-windows.ps1 -Version 0.1.0 -Zip
+```
+Output is written to `dist/tandivue-windows-x64/` and `dist/Tandivue-0.1.0-windows-x64.zip` (+ `.sha256`), bundling the self-contained .NET 8 WinUI 3 binary, gateway/agent scripts, production `node_modules`, and Node.js runtime + `NODE-LICENSE.txt`.
+
+### Current Windows Release Caveats
+- **Unsigned portable build:** Code signing for `Tandivue.Host.exe` and MSIX packaging are not yet implemented.
+- **First-run engine setup:** Initial `screen-relay` setup requires network access (and potentially MSYS2/winget prerequisites) on the Windows host and runs in the signed-in user's interactive desktop session (not as a Windows service or headless SSH session).
+- **Single host per machine:** Ports `8080` and `8090` must be free; multiple simultaneous native hosts on one PC are unsupported.
+
+---
+
+## 6. Health Checks, Monitoring & Backups
+
+### 6.1 Health & Metrics Endpoints
+
+| Endpoint | Host | Auth | Purpose |
+|---|---|---|---|
+| `GET /api/health` | Web (`:3000`) | None | Process uptime, Node version, optional `BUILD_SHA`. |
+| `GET /health` | Edge gateway (`:8090`) | None | Liveness check (`"status":"ok"`). |
+| `GET /ready` | Edge gateway (`:8090`) | None | Readiness & live counters (agents, peers, sessions). |
+| `GET /metrics` | Edge gateway (`:8090`) | Optional `METRICS_TOKEN` | Operational counters for scrapers/dashboards. |
+
+### 6.2 Synthetic Smoke Test
+Run after every deploy or configuration change:
+
+```bash
+WEB_DOMAIN=tandivue.jacxilabs.com STREAM_DOMAIN=streaming.jacxilabs.com \
+  METRICS_TOKEN='…' bash ./scripts/smoke-production.sh
+```
+
+Verifies:
+- `GET https://<WEB_DOMAIN>/api/health` → `200`
+- `GET https://<WEB_DOMAIN>/` (unauthenticated) → `401`
+- `GET https://<STREAM_DOMAIN>/health` → `200`
+- `GET https://<STREAM_DOMAIN>/ready` → `200`
+- `GET https://<STREAM_DOMAIN>/metrics` (when `METRICS_TOKEN` is set) → `200`
+
+### 6.3 On-Host & External Monitoring
+Install on-host cron jobs (`/etc/cron.d/tandivue-monitoring`):
+
+```bash
+sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
+```
+
+| Monitor | Schedule | Action / Log |
+|---|---|---|
+| `tandivue-uptime-probe` | Every 2 min | Checks HTTPS health + `tandivue-web`, `tandivue-gateway`, `nginx` active (`/var/log/tandivue-uptime.log`). |
+| `tandivue-journal-to-slack` | Every 2 min | Ships new `pair_fail`, `agent_reject`, `host_rate_limit` JSON events to `ALERT_WEBHOOK_URL` (`/var/log/tandivue-journal.log`). |
+| `tandivue-check-cert-expiry` | Daily 06:15 UTC | Alerts when TLS certs expire within `CERT_WARN_DAYS` (30 days) (`/var/log/tandivue-cert.log`). |
+| `tandivue-backup-config` | Daily 06:45 UTC | Archives `/etc/tandivue` and `/etc/letsencrypt` to `/var/backups/tandivue-config-*.tgz` (mode `600`, retains 7). |
+| GitHub `uptime-smoke.yml` | Every 5 min | External smoke check from GitHub Actions runners. |
+| UptimeRobot (recommended) | Every 2 min | External HTTPS + SSL monitoring; see `scripts/monitoring/uptimerobot.md`. |
+
+### 6.4 Optional SIEM Forwarding (Vector)
+```bash
+sudo cp /opt/tandivue/scripts/siem.env.example /etc/tandivue/siem.env
+# Edit /etc/tandivue/siem.env with SIEM_HTTP_ENDPOINT and SIEM_HTTP_TOKEN
+sudo bash /opt/tandivue/scripts/install-journal-siem.sh /opt/tandivue
+```
+
+### 6.5 Alert Severity Matrix
+
+| Signal | Severity | Response |
+|---|---|---|
+| `/health` or `/api/health` non-200 for 2+ min | **Page** | Inspect systemd/nginx logs; restart or rollback. |
+| `tandivue-gateway` or `tandivue-web` inactive | **Page** | Inspect `journalctl`; restart or rollback. |
+| TLS certificate expiry < 30 days | **Ticket** | Check `certbot renew --dry-run` and renewal timer. |
+| Spike in `pair_fail`, `agent_reject`, or `host_rate_limit` | **Ticket** | Review IPs/WAF rules; verify host secrets did not drift. |
+| `agentsConnected == 0` during business hours | **Info** | Confirm expected host connectivity. |
+
+### 6.6 Backups
+- **Application snapshots:** `/var/backups/tandivue-<timestamp>.tgz` (created on each deploy, newest 5 kept).
+- **Config & TLS snapshots:** `/var/backups/tandivue-config-<timestamp>.tgz` (created daily at 06:45 UTC, `chmod 600`, newest 7 kept).
+- Archive `/etc/tandivue/` and `/etc/letsencrypt/` off-host monthly to encrypted backup storage.
+
+---
+
+## 7. Security Baseline & Operational Limits
+
+### Security Controls
+- **Identity before pairing:** Dashboard (`/`) and `/api/pair` require authentication via `web/middleware.ts` (and Nginx Basic Auth when `DASHBOARD_AUTH_USER`/`PASSWORD` are configured).
+- **Single-use pairing codes:** Edge gateway deletes pairing entries immediately on redemption and requires `X-Pairing-Service-Key` from the web BFF; Nginx rate-limits `/pair` to `12r/m` (`burst=4`).
+- **Host enrollment & sharding:** `/_agent` WebSocket upgrades require `AGENT_REGISTRATION_SECRET` and optional `GATEWAY_TENANT_ID`.
+- **Capability URLs for guests:** Viewer tokens are 256-bit secrets passed in URL fragments (`#token`) and WebSocket subprotocols (never query strings), keeping tokens out of HTTP referrers and access logs.
+- **Nginx security headers:** `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`, and `Strict-Transport-Security: max-age=31536000`.
+- **Audit logging:** Gateway emits single-line JSON security events to stderr/journald with hashed IPs/tokens (no raw host keys or pairing codes).
+
+### Runtime & Capacity Limits
+- **In-memory state:** All sessions, tokens, chat, and annotations live strictly in gateway RAM. Sessions expire after **1 hour** or **15 minutes** without active streams; restarting the gateway invalidates all links.
+- **Exclusive control & clipboard:** Only one guest may hold remote control at a time; view-only sockets forward ACK frames only. Clipboard sync is explicit, controller-only, and capped at **4 KiB**.
+- **Browser recording:** Processed client-side in WebM (video only, no audio/chat/annotations) with a **512 MiB** in-memory cap.
+- **Browser support:** Primary targets are Chrome and Edge with H.264 WebCodecs support.
+- **Scaling:** A single edge gateway process holds all active sessions; scale vertically first. Zero-downtime deploys require multi-instance load balancing (not included in the single-VPS setup).
+
+---
+
+## 8. Pre-Release Validation & Go-Live Checklist
+
+### Automated Verification
+Run locally or confirm green in `.github/workflows/validate.yml`:
 
 ```powershell
+npm ci
+npm --prefix web ci
 npm test
+node --check bridge/server.mjs
 npm --prefix web run typecheck
 npm run build
+npm audit --audit-level=low
+npm --prefix web audit --audit-level=low
+./scripts/node-runtime.test.ps1
 dotnet run --project tests/native/NativeChecks.csproj -- (Get-Command node -CommandType Application).Source
 dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
-./scripts/publish-windows.ps1 -Version <version>
-./scripts/test-native-ui.ps1 -LiveCapture
+dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-transitive
+./scripts/publish-windows.ps1
 ```
 
-### Live checklist
+### Production Readiness & Manual Verification
+- [ ] All secrets generated and stored (`chmod 600`) in `/etc/tandivue/gateway.env`, `/etc/tandivue/web.env`, and `/etc/tandivue/alert.env`.
+- [ ] `DASHBOARD_AUTH_MODE` is not `off` (`basic`, `jwt`, or `trusted-header`).
+- [ ] Unauthenticated `GET https://<WEB_DOMAIN>/` returns `401`.
+- [ ] Unauthenticated `POST https://<STREAM_DOMAIN>/pair` from the internet returns `403`.
+- [ ] `scripts/smoke-production.sh` passes from an external machine.
+- [ ] TLS certificates valid on both domains and `certbot renew --dry-run` succeeds.
+- [ ] Monitoring cron installed and test alert received at `ALERT_WEBHOOK_URL` (plus UptimeRobot configured).
+- [ ] Two-browser live E2E test passed over HTTPS from a separate machine: H.264 decode, view-only input rejection, exclusive control request/release, clipboard transfer, high-DPI pointer accuracy, pause/resume, end-session invalidation, and clean shutdown during sharing.
+- [ ] Optional: external penetration test covering pairing brute force, WebSocket auth, session replay, CORS bypass, and clipboard abuse.
 
-Run on a signed-in desktop where Desktop Duplication works, plus a second computer.
+---
 
-1. Install the signed build. Start sharing. The agent stays connected.
-2. Pair with the code. The guest picture is this desktop.
-3. Allow control. The guest moves the pointer and types. Release returns the desktop to the host.
-4. Clipboard both ways, under 4 KiB, only while that guest is the controller.
-5. Chat from Windows to the guest and back.
-6. Draw on the guest. The stroke appears on the other side while the pointer is down.
-7. Unmute the host mic and hear it in the guest. Unmute the guest mic and hear it on Windows. Mute cuts that side immediately.
-8. Record during that talk and drawing. The WebM contains the picture, the drawing, and the speech.
-9. Pause and resume. End the session. The old link fails.
-10. Close the app during an active share. Ports 8080 and 8090 are free. `/ready` shows `agentsConnected: 0`.
+## 9. Incident Response Runbook
 
-Write the date, build version, and pass or fail for each line into the GitHub Release notes.
+### 1. Dashboard Down (`tandivue.jacxilabs.com`)
+```bash
+systemctl status tandivue-web nginx
+journalctl -u tandivue-web -n 100 --no-pager
+curl -sf http://127.0.0.1:3000/api/health
+```
+- If broken immediately after a deploy, run `sudo bash /opt/tandivue/scripts/rollback-ec2.sh`.
+- Check Nginx config syntax with `sudo nginx -t` and error logs in `/var/log/nginx/error.log`.
 
-## 11. Order of work
+### 2. Streaming / Gateway Down (`streaming.jacxilabs.com`)
+```bash
+systemctl status tandivue-gateway nginx
+journalctl -u tandivue-gateway -n 100 --no-pager
+curl -sf http://127.0.0.1:8090/health
+curl -sf http://127.0.0.1:8090/ready
+```
+- Restart gateway: `sudo systemctl restart tandivue-gateway`.
+- Verify the Windows host shows an active share and can reach `wss://streaming.jacxilabs.com/_agent`.
 
-Do these in order. Later items depend on a host that stays connected.
+### 3. Pairing Failures
+- Confirm `PAIRING_SERVICE_KEY` is identical in `/etc/tandivue/web.env` and `/etc/tandivue/gateway.env`.
+- Confirm `AGENT_REGISTRATION_SECRET` and `GATEWAY_TENANT_ID` match the Windows host environment variables.
+- Inspect rejection reasons in the gateway audit log:
+  ```bash
+  journalctl -u tandivue-gateway -n 100 --no-pager | grep -E 'pair_|agent_'
+  ```
+- Confirm pairing code has not already been redeemed (single-use) or expired (`PAIRING_TTL_MS`).
 
-1. **Startup.** Republish the host with registration, tenant, and a clear failure when either is missing. Confirm `/ready`.
-2. **Live video path.** Run checklist items 1–4 and 9–10. Fix whatever fails before adding media.
-3. **Chat and annotations.** Push events, name limit, Windows thread.
-4. **Microphones.** Guest first, then the Windows capture and playback, then desktop audio if the engine capability is true.
-5. **Recording.** Canvas plus drawings plus the mic mix.
-6. **Installer and signing.** Offline engine, signed assets, release workflow.
-7. **Production ops and the security pass.** Auth, alerts, rollback drill, threat-model update, external checks.
-8. **Tag.** Green CI, filled-in checklist, signed zip on the GitHub Release.
+### 4. Guests Cannot Connect to an Active Link
+- Check whether the session expired (1h max / 15m idle), was paused by the host, or was cleared by a gateway restart.
+- Verify the guest is using a supported browser (Chrome/Edge with H.264 WebCodecs) and copied the **complete URL including the `#fragment` token**.
+- Have the host click **Start sharing** again to mint a fresh session link.
 
-## 12. Release record
+---
 
-For version `vX.Y.Z` the release notes include:
+## 10. Related Documentation
 
-- The installer URL and SHA-256.
-- The certificate subject used to sign the exe.
-- The screen-relay version and whether desktop audio was available.
-- The ten checklist lines with pass or fail.
-- The rollback drill date.
-- Any known limit that is still true: one controlling guest, Chrome and Edge for decode, 4 KiB clipboard, 512 MiB recording, session state stored in memory on the edge.
-
-When those notes can be written with every checklist line passing, this plan is complete.
+- [README.md](README.md) — Local setup, native build, protocol details, and validation commands
+- [docs/OPS-TIER2.md](docs/OPS-TIER2.md) — Tier 2 reliability, alerting, and operations baseline
+- [docs/SECURITY-SAAS.md](docs/SECURITY-SAAS.md) — Tier B SaaS security controls and rollout steps
+- [docs/THREAT-MODEL.md](docs/THREAT-MODEL.md) — Assets, adversaries, trust boundaries, and accepted risks
+- [scripts/monitoring/uptimerobot.md](scripts/monitoring/uptimerobot.md) — External 2-minute UptimeRobot monitor setup
