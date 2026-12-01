@@ -7,18 +7,19 @@ import {createStreamMeter,formatStreamStats} from '../lib/stream-stats.mjs';
 import {viewerShortcut} from '../lib/viewer-shortcuts.mjs';
 import {SessionTools} from './session-tools';
 import {CallOverlay,CallToolbarControls,useCallSession} from './call-bar';
+import {startCompositeRecording,type ActiveCompositeRecorder,type AnnotationStroke} from '../lib/recorder';
 import sessionStyles from './session-tools.module.css';
 import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,ProgressTrack} from '@ui-sdk/react/progress';import {Toast,ToastDescription,ToastRegion,ToastTitle,createToaster} from '@ui-sdk/react/toast';import {Toolbar,ToolbarButton} from '@ui-sdk/react/toolbar';
 type ViewMode='fit'|'fill'|'actual';
 type StreamStats={width:number;height:number;fps:number;bitrate:number;quietMs:number|null};
 type Hotkey='fullscreen'|'exit-fullscreen'|'control';
-type Props={endpoint:string;token:string;id:string;admissionToken?:string;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
-export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
+type Props={endpoint:string;token:string;id:string;admissionToken?:string;cloudRecordingEnabled?:boolean;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
+export function Stream({endpoint,token,id,admissionToken,cloudRecordingEnabled=false,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
- const recorder=useRef<MediaRecorder|null>(null),recordingStream=useRef<MediaStream|null>(null),recordingChunks=useRef<Blob[]>([]),recordingBytes=useRef(0),recordingLimitExceeded=useRef(false),recordingUrl=useRef<string|null>(null),recordingUnmounted=useRef(false);
+ const activeRecorder=useRef<ActiveCompositeRecorder|null>(null),recordingUrl=useRef<string|null>(null),annotationsRef=useRef<AnnotationStroke[]>([]);
  const generation=useRef(0),credential=useRef('');
  const inputState=useRef(createInputState()),wheel=useRef(createWheelAccumulator());
- const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[filesOpen,setFilesOpen]=useState(false),[drawing,setDrawing]=useState(false),[recording,setRecording]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[viewMode,setViewMode]=useState<ViewMode>('fit'),[pipActive,setPipActive]=useState(false),[statsLabel,setStatsLabel]=useState('Waiting for a decoded frame'),[toaster]=useState(()=>createToaster());
+ const [status,setStatus]=useState('Connecting to desktop...'),[retry,setRetry]=useState(0),[chatOpen,setChatOpen]=useState(false),[filesOpen,setFilesOpen]=useState(false),[drawing,setDrawing]=useState(false),[recordingMode,setRecordingMode]=useState<'local'|'cloud'|null>(null),[cloudRecordingActive,setCloudRecordingActive]=useState(false),[recordingSupported,setRecordingSupported]=useState(false),[recordingUrlReady,setRecordingUrlReady]=useState(false),[recordingName,setRecordingName]=useState(''),[viewMode,setViewMode]=useState<ViewMode>('fit'),[pipActive,setPipActive]=useState(false),[statsLabel,setStatsLabel]=useState('Waiting for a decoded frame'),[toaster]=useState(()=>createToaster());
  const retries=useRef(0),meter=useRef(createStreamMeter()),lastStatsPaint=useRef(0),onStatsRef=useRef(onStats),pipVideo=useRef<HTMLVideoElement|null>(null),onHotkeyRef=useRef(onHotkey),callAudioStreams=useRef<MediaStream[]>([]);
  onStatsRef.current=onStats;onHotkeyRef.current=onHotkey;
  const call=useCallSession({
@@ -28,70 +29,46 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
  });
  useEffect(()=>{setChatOpen(false);setFilesOpen(false);setDrawing(false);},[endpoint,token,id]);
  useEffect(()=>{
-  recordingUnmounted.current=false;
   setRecordingSupported(typeof MediaRecorder!=='undefined'&&typeof HTMLCanvasElement!=='undefined'&&typeof HTMLCanvasElement.prototype.captureStream==='function');
   return()=>{
-   recordingUnmounted.current=true;
-   if(recorder.current&&recorder.current.state!=='inactive')recorder.current.stop();
+   activeRecorder.current?.stop();
+   activeRecorder.current=null;
    if(recordingUrl.current)URL.revokeObjectURL(recordingUrl.current);
   };
  },[]);
- function toggleRecording(){
-  const active=recorder.current;
-  if(active){if(active.state!=='inactive')active.stop();return;}
+ async function toggleRecording(mode:'local'|'cloud'){
+  if(activeRecorder.current){
+   activeRecorder.current.stop();
+   activeRecorder.current=null;
+   return;
+  }
   const surface=canvas.current;
   if(!surface||!surface.width||!surface.height){toaster.error('Wait for the desktop stream before recording.');return;}
-  let captured:MediaStream|null=null;
   try{
-   captured=surface.captureStream(30);
-   const mimeType=['video/webm;codecs=vp9','video/webm;codecs=vp8','video/webm'].find(type=>MediaRecorder.isTypeSupported(type));
-   const next=new MediaRecorder(captured,mimeType?{mimeType}:undefined);
-   recordingChunks.current=[];
-   recordingBytes.current=0;
-   recordingLimitExceeded.current=false;
-   recordingStream.current=captured;
-   recorder.current=next;
-   next.ondataavailable=event=>{
-    if(!event.data.size)return;
-    recordingBytes.current+=event.data.size;
-    if(recordingBytes.current>512*1024*1024){
-     recordingLimitExceeded.current=true;
-     recordingChunks.current=[];
-     toaster.error('Recording stopped at the 512 MiB browser-memory limit. Download shorter recordings.');
-     if(next.state!=='inactive')next.stop();
-     return;
+   const started=await startCompositeRecording({
+    sourceCanvas:surface,
+    getAnnotations:()=>annotationsRef.current,
+    getAudioStreams:()=>callAudioStreams.current,
+    mode,
+    gatewayOrigin:endpoint,
+    onStatus:(message,isError)=>{if(isError)toaster.error(message);else toaster.success(message);},
+    onBlobReady:(url,name)=>{
+     if(recordingUrl.current)URL.revokeObjectURL(recordingUrl.current);
+     recordingUrl.current=url;
+     setRecordingName(name);
+     setRecordingUrlReady(true);
+    },
+    onStopped:()=>{
+     activeRecorder.current=null;
+     setRecordingMode(null);
     }
-    recordingChunks.current.push(event.data);
-   };
-   next.onerror=()=>{toaster.error('The browser could not continue recording. Stop and try again.');if(next.state!=='inactive')next.stop();};
-   next.onstop=()=>{
-    const blob=new Blob(recordingChunks.current,{type:next.mimeType||'video/webm'});
-    recordingChunks.current=[];
-    recordingStream.current?.getTracks().forEach(track=>track.stop());
-    recordingStream.current=null;
-    recorder.current=null;
-    setRecording(false);
-    if(recordingLimitExceeded.current){recordingLimitExceeded.current=false;recordingBytes.current=0;return;}
-    if(!blob.size){toaster.error('No video was captured. Reconnect and try again.');return;}
-    const url=URL.createObjectURL(blob),name=`Tandivue-${new Date().toISOString().replace(/[:.]/g,'-')}.webm`;
-    if(recordingUnmounted.current){
-     const link=document.createElement('a');link.href=url;link.download=name;link.click();
-     window.setTimeout(()=>URL.revokeObjectURL(url),60000);
-     return;
-    }
-    if(recordingUrl.current)URL.revokeObjectURL(recordingUrl.current);
-    recordingUrl.current=url;
-    setRecordingName(name);
-    setRecordingUrlReady(true);
-    toaster.success('Recording is ready to download. It contains screen video only.');
-   };
-   next.start(1000);
-   setRecording(true);
+   });
+   activeRecorder.current=started;
+   setRecordingMode(mode);
+   if(mode==='cloud')toaster.success('Cloud recording started (includes annotations & call audio).');
   }catch(error){
-   captured?.getTracks().forEach(track=>track.stop());
-   recordingStream.current=null;
-   recorder.current=null;
-   toaster.error((error as Error).message||'The browser could not start recording.');
+   const msg=(error as Error).message||'The browser could not start recording.';
+   if(msg!=='Recording cancelled.')toaster.error(msg);
   }
  }
  function downloadRecording(){
@@ -173,7 +150,7 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
    if(disposed)return;
    generation.current=0;inputState.current.releaseAll();wheel.current.reset();onControlState?.(false);
    const closed=classifyClose(e.code,opened,control);
-   if(recorder.current&&recorder.current.state!=='inactive')recorder.current.stop();
+   activeRecorder.current?.stop();
    if(closed.reconnectViewOnly){onControlEnded?.(closed.message);return;}
    if(!failed&&closed.retry&&retries.current<5){
     const attempt=++retries.current;
@@ -280,7 +257,7 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
  return <div className={`stream-wrap${viewMode==='fill'?' is-fill':''}${viewMode==='actual'?' is-actual':''}`}>
   <div className={sessionStyles.stage}>
    <canvas ref={canvas} tabIndex={0} className={control&&!drawing?sessionStyles.controlTarget:undefined} aria-label="Remote desktop. Focus to send keyboard input when control is enabled." onContextMenu={e=>e.preventDefault()} onPointerMove={e=>{if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.pointerMove(pt));}} onPointerDown={e=>{if(!mouseButton(e.button))return;e.preventDefault();e.currentTarget.focus();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(!pt)return;e.currentTarget.setPointerCapture(e.pointerId);sendInput(inputState.current.buttonDown(e.button,pt));}} onPointerUp={e=>{if(!mouseButton(e.button))return;e.preventDefault();if(!inputReady())return;const pt=normalizePoint(e.clientX,e.clientY,e.currentTarget.getBoundingClientRect());if(pt)sendInput(inputState.current.buttonUp(e.button,pt));if(!inputState.current.hasButtons()&&e.currentTarget.hasPointerCapture(e.pointerId))e.currentTarget.releasePointerCapture(e.pointerId);}} onPointerCancel={()=>sendInput(inputState.current.releaseAll())} onLostPointerCapture={()=>{if(!inputState.current.hasButtons())return;sendInput(inputState.current.releaseAll());}} onKeyDown={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyDown(code,e.repeat));}} onKeyUp={e=>{const code=HID_KEYS[e.code];if(!(control&&code))return;e.preventDefault();if(!inputReady())return;sendInput(inputState.current.keyUp(code));}} onBlur={()=>sendInput(inputState.current.releaseAll())}/>
-   <SessionTools endpoint={endpoint} token={token} admissionToken={admissionToken} chatOpen={chatOpen} filesOpen={filesOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)} onFilesClose={()=>setFilesOpen(false)}/>
+   <SessionTools endpoint={endpoint} token={token} admissionToken={admissionToken} chatOpen={chatOpen} filesOpen={filesOpen} drawing={drawing} onChatClose={()=>setChatOpen(false)} onFilesClose={()=>setFilesOpen(false)} onAnnotationsChange={list=>{annotationsRef.current=list;}} onCloudRecordingChange={setCloudRecordingActive}/>
    {call.joined&&<CallOverlay localName={call.localName} localStream={call.localPreview} localCamOn={call.camOn} micMuted={call.micMuted} systemAudioOn={call.systemAudioOn} remotes={call.remotes}/>}
   </div>
   {status&&<div className="stream-message">{status.startsWith('Connecting')||status.startsWith('Connection interrupted')?<Progress><ProgressLabel>{status}</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>:<p>{status}</p>}<Button onClick={()=>{retries.current=0;setRetry(v=>v+1);}}>Reconnect</Button></div>}
@@ -294,9 +271,10 @@ export function Stream({endpoint,token,id,admissionToken,control=false,hotkeys=f
    <ToolbarButton aria-pressed={filesOpen} onClick={()=>{setChatOpen(false);setFilesOpen(value=>!value);}}>Files</ToolbarButton>
    <CallToolbarControls call={call}/>
    <ToolbarButton aria-pressed={drawing} onClick={()=>setDrawing(value=>!value)}>Annotate</ToolbarButton>
-   <ToolbarButton aria-pressed={recording} aria-label={recording?'Stop local screen recording':'Start local screen recording'} title="Records screen video in this browser only. Audio, chat, and annotations are not included." disabled={!recordingSupported||(!recording&&!!status)} onClick={toggleRecording}>{recording?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop recording</>:'Record screen'}</ToolbarButton>
+   <ToolbarButton aria-pressed={recordingMode==='local'} title="Records desktop, annotations, and active call audio directly to disk (or WebM download)." disabled={!recordingSupported||(recordingMode==='cloud')||(!recordingMode&&!!status)} onClick={()=>void toggleRecording('local')}>{recordingMode==='local'?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop local</>:'Record local'}</ToolbarButton>
+   {cloudRecordingEnabled&&<ToolbarButton aria-pressed={recordingMode==='cloud'} title="Streams composite WebM chunks to the gateway for playback in Session History." disabled={!recordingSupported||(recordingMode==='local')||(!recordingMode&&!!status)} onClick={()=>void toggleRecording('cloud')}>{recordingMode==='cloud'?<><span className={sessionStyles.recordingDot} aria-hidden="true"/>Stop cloud</>:'Cloud record'}</ToolbarButton>}
    {recordingUrlReady&&<ToolbarButton onClick={downloadRecording}>Download recording</ToolbarButton>}
-   {recording&&<span className={sessionStyles.recordingLabel} role="status">Screen video only</span>}
+   {(recordingMode||cloudRecordingActive)&&<span className={sessionStyles.recordingLabel} role="status"><span className={sessionStyles.recordingDot} aria-hidden="true"/>{recordingMode==='cloud'||cloudRecordingActive?'Cloud recording':'Recording'}</span>}
    {control&&<><ToolbarButton onClick={()=>clipboard(false)}>Send clipboard</ToolbarButton><ToolbarButton onClick={()=>clipboard(true)}>Copy remote clipboard</ToolbarButton></>}
   </Toolbar>
   <ToastRegion toaster={toaster} className="toast-region" aria-label="Stream notifications">{()=><Toast className="toast"><ToastTitle/><ToastDescription/></Toast>}</ToastRegion>

@@ -19,6 +19,8 @@ type Props={
  drawing:boolean;
  onChatClose:()=>void;
  onFilesClose:()=>void;
+ onAnnotationsChange?:(annotations:Annotation[])=>void;
+ onCloudRecordingChange?:(active:boolean)=>void;
 };
 
 const colors=['#f8c56a','#f3736c','#7ab8ff'];
@@ -30,7 +32,7 @@ function formatBytes(bytes:number){
  return `${(bytes/(1024*1024)).toFixed(1)} MiB`;
 }
 
-export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,drawing,onChatClose,onFilesClose}:Props){
+export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,drawing,onChatClose,onFilesClose,onAnnotationsChange,onCloudRecordingChange}:Props){
  const [messages,setMessages]=useState<Message[]>([]);
  const [annotations,setAnnotations]=useState<Annotation[]>([]);
  const [files,setFiles]=useState<SharedFile[]>([]);
@@ -73,6 +75,8 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,d
    if(!mounted.current)return;
    setMessages(data.messages);
    setAnnotations(data.annotations);
+   onAnnotationsChange?.(data.annotations);
+   onCloudRecordingChange?.(!!data.recording);
    if(filesRes.ok){
     const fileData=await filesRes.json().catch(()=>null);
     if(fileData&&Array.isArray(fileData.files)&&mounted.current){

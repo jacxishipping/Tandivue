@@ -16,5 +16,5 @@ export async function middleware(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ['/', '/api/pair', '/api/meetings/:path*', '/api/history/:path*'],
+  matcher: ['/', '/api/pair', '/api/meetings/:path*', '/api/history/:path*', '/api/recordings/:path*'],
 };

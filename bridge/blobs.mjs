@@ -102,9 +102,70 @@ export function createBlobStore(env = process.env) {
     return { stream, size, start, end, partial };
   }
 
+  async function appendChunk(namespace, key, readable, maxChunkBytes, maxTotalBytes) {
+    const { dir, filePath } = resolvePath(namespace, key);
+    await fsp.mkdir(dir, { recursive: true });
+    const partPath = `${filePath}.part`;
+    let existingSize = 0;
+    try {
+      existingSize = (await fsp.stat(partPath)).size;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+    }
+
+    const chunks = [];
+    let chunkSize = 0;
+    for await (const raw of readable) {
+      const buf = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
+      chunkSize += buf.length;
+      if (chunkSize > maxChunkBytes) {
+        throw Object.assign(new Error('Recording chunk exceeds size limit.'), { status: 413 });
+      }
+      if (existingSize + chunkSize > maxTotalBytes) {
+        throw Object.assign(new Error('Recording exceeds maximum allowed size.'), { status: 413 });
+      }
+      chunks.push(buf);
+    }
+    if (chunkSize === 0) {
+      throw Object.assign(new Error('Recording chunk is empty.'), { status: 400 });
+    }
+    await fsp.appendFile(partPath, Buffer.concat(chunks), { mode: 0o600 });
+    return { chunkSize, totalSize: existingSize + chunkSize };
+  }
+
+  async function finalizePart(namespace, key) {
+    const { filePath } = resolvePath(namespace, key);
+    const partPath = `${filePath}.part`;
+    let stat;
+    try {
+      stat = await fsp.stat(partPath);
+    } catch (error) {
+      if (error?.code === 'ENOENT') {
+        throw Object.assign(new Error('No recording chunks uploaded.'), { status: 400 });
+      }
+      throw error;
+    }
+    if (stat.size === 0) {
+      await fsp.unlink(partPath).catch(() => {});
+      throw Object.assign(new Error('Recording is empty.'), { status: 400 });
+    }
+    await fsp.rename(partPath, filePath);
+    return { size: stat.size };
+  }
+
+  async function removePart(namespace, key) {
+    const { filePath } = resolvePath(namespace, key);
+    await fsp.unlink(`${filePath}.part`).catch(err => {
+      if (err?.code !== 'ENOENT') throw err;
+    });
+  }
+
   async function remove(namespace, key) {
     const { filePath } = resolvePath(namespace, key);
     await fsp.unlink(filePath).catch(err => {
+      if (err?.code !== 'ENOENT') throw err;
+    });
+    await fsp.unlink(`${filePath}.part`).catch(err => {
       if (err?.code !== 'ENOENT') throw err;
     });
   }
@@ -119,5 +180,5 @@ export function createBlobStore(env = process.env) {
     }
   }
 
-  return { root, ephemeral, putStream, openReadStream, remove, removeMany, close };
+  return { root, ephemeral, putStream, appendChunk, finalizePart, removePart, openReadStream, remove, removeMany, close };
 }

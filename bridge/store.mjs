@@ -164,7 +164,18 @@ export function createStore(env = process.env) {
     `),
     getSessionMessages: db.prepare('SELECT id, sender_name AS name, text, created_at AS createdAt FROM messages WHERE session_id = ? ORDER BY created_at ASC'),
     getSessionAnnotations: db.prepare('SELECT id, color, points_json, created_at AS createdAt FROM annotations WHERE session_id = ? ORDER BY created_at ASC'),
-    getSessionRecordings: db.prepare('SELECT id, title, duration_ms AS durationMs, size_bytes AS sizeBytes, mime, status, created_at AS createdAt FROM recordings WHERE session_id = ? ORDER BY created_at ASC'),
+    getSessionRecordings: db.prepare('SELECT id, session_id AS sessionId, title, duration_ms AS durationMs, size_bytes AS sizeBytes, mime, blob_key AS blobKey, status, created_at AS createdAt FROM recordings WHERE session_id = ? ORDER BY created_at ASC'),
+    insertRecording: db.prepare(`
+      INSERT INTO recordings (id, session_id, title, duration_ms, size_bytes, mime, blob_key, status, created_at)
+      VALUES (?, ?, ?, NULL, 0, ?, ?, 'uploading', ?)
+    `),
+    getRecording: db.prepare('SELECT id, session_id AS sessionId, title, duration_ms AS durationMs, size_bytes AS sizeBytes, mime, blob_key AS blobKey, status, created_at AS createdAt FROM recordings WHERE id = ?'),
+    listRecordings: db.prepare('SELECT id, session_id AS sessionId, title, duration_ms AS durationMs, size_bytes AS sizeBytes, mime, blob_key AS blobKey, status, created_at AS createdAt FROM recordings ORDER BY created_at DESC LIMIT ?'),
+    updateRecordingSize: db.prepare('UPDATE recordings SET size_bytes = ? WHERE id = ?'),
+    completeRecording: db.prepare("UPDATE recordings SET status = 'ready', duration_ms = ?, size_bytes = ? WHERE id = ?"),
+    failRecording: db.prepare("UPDATE recordings SET status = 'failed' WHERE id = ?"),
+    deleteRecording: db.prepare('DELETE FROM recordings WHERE id = ?'),
+    totalRecordingBytes: db.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM recordings WHERE status IN ('uploading', 'ready')"),
     pruneOldSessions: db.prepare('DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?'),
     pruneOldMeetings: db.prepare("DELETE FROM meetings WHERE status IN ('ended', 'cancelled') AND updated_at < ?"),
   };
@@ -277,6 +288,44 @@ export function createStore(env = process.env) {
     return { session: mapSession(row), messages, annotations, recordings };
   }
 
+  function createRecording({ id = randomUUID(), sessionId, title, mime = 'video/webm', blobKey = id, createdAt = Date.now() }) {
+    stmts.insertRecording.run(id, sessionId, title, mime, blobKey, createdAt);
+    return stmts.getRecording.get(id);
+  }
+
+  function getRecording(id) {
+    return stmts.getRecording.get(id) || null;
+  }
+
+  function listRecordings(limit = 50) {
+    return stmts.listRecordings.all(limit);
+  }
+
+  function updateRecordingSize(id, sizeBytes) {
+    stmts.updateRecordingSize.run(sizeBytes, id);
+  }
+
+  function completeRecording(id, { durationMs = null, sizeBytes = 0 } = {}) {
+    stmts.completeRecording.run(durationMs, sizeBytes, id);
+    return stmts.getRecording.get(id) || null;
+  }
+
+  function failRecording(id) {
+    stmts.failRecording.run(id);
+  }
+
+  function deleteRecording(id) {
+    const existing = stmts.getRecording.get(id);
+    if (!existing) return null;
+    stmts.deleteRecording.run(id);
+    return existing;
+  }
+
+  function totalRecordingBytes() {
+    const row = stmts.totalRecordingBytes.get();
+    return Number(row?.total || 0);
+  }
+
   function pruneHistory(cutoffMs) {
     const sessionsDeleted = stmts.pruneOldSessions.run(cutoffMs).changes;
     const meetingsDeleted = stmts.pruneOldMeetings.run(cutoffMs).changes;
@@ -306,6 +355,14 @@ export function createStore(env = process.env) {
     clearSessionAnnotations,
     listSessions,
     getSessionDetail,
+    createRecording,
+    getRecording,
+    listRecordings,
+    updateRecordingSize,
+    completeRecording,
+    failRecording,
+    deleteRecording,
+    totalRecordingBytes,
     pruneHistory,
     close,
   };

@@ -60,3 +60,26 @@ export function formatSessionTranscriptMarkdown({ session, messages = [] }) {
   lines.push('');
   return lines.join('\n');
 }
+
+function formatVttTime(ms) {
+  const safe = Math.max(0, Math.floor(ms));
+  const hrs = Math.floor(safe / 3600000);
+  const mins = Math.floor((safe % 3600000) / 60000);
+  const secs = Math.floor((safe % 60000) / 1000);
+  const millis = safe % 1000;
+  return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+export function formatSessionTranscriptVtt({ session, messages = [] }) {
+  const lines = ['WEBVTT', ''];
+  const base = Number(session.startedAt) || 0;
+  for (const msg of messages) {
+    const startOffset = Math.max(0, (Number(msg.createdAt) || base) - base);
+    const endOffset = startOffset + 5000;
+    const text = String(msg.text || '').replace(/-->/g, '->');
+    lines.push(`${formatVttTime(startOffset)} --> ${formatVttTime(endOffset)}`);
+    lines.push(`${msg.name}: ${text}`);
+    lines.push('');
+  }
+  return lines.join('\n');
+}

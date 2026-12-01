@@ -17,3 +17,11 @@ export function formatSessionTranscriptMarkdown(input: {
   };
   messages?: { id: string; name: string; text: string; createdAt: number }[];
 }): string;
+
+export function formatSessionTranscriptVtt(input: {
+  session: {
+    id: string;
+    startedAt: number;
+  };
+  messages?: { id: string; name: string; text: string; createdAt: number }[];
+}): string;

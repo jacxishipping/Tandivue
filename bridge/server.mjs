@@ -25,6 +25,9 @@ const maxClipboardImageBytes=Number(env.MAX_CLIPBOARD_IMAGE_BYTES||2*1024*1024);
 const maxClipboardBodyBytes=Math.ceil(maxClipboardImageBytes*4/3)+16384;
 const maxFileBytes=Number(env.MAX_FILE_BYTES||50*1024*1024);
 const maxSessionFilesBytes=Number(env.MAX_SESSION_FILES_BYTES||200*1024*1024);
+const maxRecordingChunkBytes=Number(env.MAX_RECORDING_CHUNK_BYTES||12*1024*1024);
+const maxRecordingBytes=Number(env.MAX_RECORDING_BYTES||2*1024*1024*1024);
+const maxTotalRecordingsBytes=Number(env.MAX_TOTAL_RECORDINGS_BYTES||20*1024*1024*1024);
 const edge=env.GATEWAY_ROLE==='edge';
 const admin=env.HOST_TOKEN;
 if(!edge&&(!admin||admin.length<32))throw Error('HOST_TOKEN must contain at least 32 characters');
@@ -127,7 +130,7 @@ function attachAgent(token,ws){
 let session=null;const peers=new Map();let controller=null;let hostCommands=Promise.resolve();
 function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;if(code===4004)rtc.disconnectAll(code,reason);}
 function prune(){if(session&&isExpired(session,peers.size>0,now())){store.recordSessionEnd(session.id,{endedAt:now(),endReason:'expired'});disconnect(4004,'Session expired');clearSessionBlobs(session);activityAttempts.delete(session.token);fileAttempts.delete(session.token);session=null;}}
-function snapshot(){prune();return session?{id:session.id,meetingId:session.meetingId||null,meetingTitle:session.meetingTitle||null,paused:session.paused,control:session.control,waitingRoom:session.waitingRoom,allowFiles:session.allowFiles,hostAdmissionToken:session.hostAdmission,expires:session.expires,viewers:[...peers].map(([id,p])=>({id,guestId:p.guestId||null,name:p.name||('Browser '+id.slice(0,4)),controlling:controller===id,isHost:!!p.isHost})),lobby:[...session.lobby.values()].filter(e=>e.status==='pending').map(e=>({id:e.id,name:e.name,requestedAt:e.requestedAt})),files:session.files,link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[],lobby:[],files:[]};}
+function snapshot(){prune();return session?{id:session.id,meetingId:session.meetingId||null,meetingTitle:session.meetingTitle||null,paused:session.paused,control:session.control,waitingRoom:session.waitingRoom,allowFiles:session.allowFiles,recording:!!session.recordingId,hostAdmissionToken:session.hostAdmission,expires:session.expires,viewers:[...peers].map(([id,p])=>({id,guestId:p.guestId||null,name:p.name||('Browser '+id.slice(0,4)),controlling:controller===id,isHost:!!p.isHost})),lobby:[...session.lobby.values()].filter(e=>e.status==='pending').map(e=>({id:e.id,name:e.name,requestedAt:e.requestedAt})),files:session.files,link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[],lobby:[],files:[]};}
 function hasControllerCredential(header){const peer=controller?peers.get(controller):null;return !!peer&&equal(header,peer.credential);}
 async function body(req,maxBytes=4096){
  const chunks=[];let size=0;
@@ -322,7 +325,7 @@ const server=http.createServer(async(req,res)=>{
   if(!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'This session link is invalid or expired.'});
   if(req.method==='GET'){
    session.lastActive=now();
-   return send(200,{messages:session.messages,annotations:session.annotations});
+   return send(200,{messages:session.messages,annotations:session.annotations,recording:!!session.recordingId});
   }
   if(req.method!=='DELETE'&&req.method!=='POST')return send(405,{error:'Method not allowed'});
   if(!rateBucket(activityAttempts,token,60,60000))return send(429,{error:'Too many chat or annotation updates. Wait a minute and try again.'});
@@ -576,6 +579,92 @@ const server=http.createServer(async(req,res)=>{
   const admissionToken=typeof req.headers['x-admission-token']==='string'?req.headers['x-admission-token']:'';
   if(!activityAllowed(token)||!resolveAdmission(admissionToken).ok)return send(403,{error:'This session link is invalid or expired.'});
   return send(200,{iceServers:buildIceServers(env,now()),maxParticipants:MAX_RTC_PEERS});
+ }
+ if(url.pathname==='/recordings'){
+  if(!operatorAuthorized(req))return send(403,{error:'Forbidden'});
+  if(req.method==='GET')return send(200,{recordings:store.listRecordings()});
+  if(req.method!=='POST')return send(405,{error:'Method not allowed'});
+  if(!session)return send(409,{error:'Start a sharing session before starting a cloud recording.'});
+  if(store.totalRecordingBytes()>=maxTotalRecordingsBytes)return send(413,{error:'Cloud recording storage quota reached.'});
+  const b=await body(req);
+  const title=sanitizeTitle(b.title)||(session.meetingTitle?`${session.meetingTitle} recording`:`Recording ${new Date(now()).toISOString().slice(0,16).replace('T',' ')}`);
+  const mime=typeof b.mime==='string'&&/^video\/webm(;codecs=[a-zA-Z0-9,._-]+)?$/.test(b.mime.trim())?b.mime.trim():'video/webm';
+  const recording=store.createRecording({sessionId:session.id,title,mime,createdAt:now()});
+  session.recordingId=recording.id;
+  session.lastActive=now();
+  return send(201,{recording});
+ }
+ if(url.pathname.startsWith('/recordings/')){
+  if(!operatorAuthorized(req))return send(403,{error:'Forbidden'});
+  const rest=url.pathname.slice('/recordings/'.length);
+  const chunksMatch=/^([a-zA-Z0-9_-]{1,80})\/chunks$/.exec(rest);
+  if(chunksMatch){
+   if(req.method!=='POST')return send(405,{error:'Method not allowed'});
+   const recId=chunksMatch[1];
+   const rec=store.getRecording(recId);
+   if(!rec||rec.status!=='uploading')return send(404,{error:'Active recording not found.'});
+   const otherBytes=Math.max(0,store.totalRecordingBytes()-rec.sizeBytes);
+   const maxForThis=Math.min(maxRecordingBytes,Math.max(0,maxTotalRecordingsBytes-otherBytes));
+   const result=await blobs.appendChunk('recordings',rec.blobKey,req,maxRecordingChunkBytes,maxForThis);
+   store.updateRecordingSize(rec.id,result.totalSize);
+   if(session&&session.recordingId===rec.id)session.lastActive=now();
+   return send(200,{id:rec.id,chunkSize:result.chunkSize,totalSize:result.totalSize});
+  }
+  const completeMatch=/^([a-zA-Z0-9_-]{1,80})\/complete$/.exec(rest);
+  if(completeMatch){
+   if(req.method!=='POST')return send(405,{error:'Method not allowed'});
+   const recId=completeMatch[1];
+   const rec=store.getRecording(recId);
+   if(!rec||rec.status!=='uploading')return send(404,{error:'Active recording not found.'});
+   const b=await body(req);
+   const durationMs=typeof b.durationMs==='number'&&Number.isFinite(b.durationMs)&&b.durationMs>=0?Math.trunc(b.durationMs):null;
+   try{
+    const finalized=await blobs.finalizePart('recordings',rec.blobKey);
+    const updated=store.completeRecording(rec.id,{durationMs,sizeBytes:finalized.size});
+    if(session?.recordingId===rec.id)session.recordingId=null;
+    return send(200,{recording:updated});
+   }catch(err){
+    store.failRecording(rec.id);
+    await blobs.removePart('recordings',rec.blobKey).catch(()=>{});
+    if(session?.recordingId===rec.id)session.recordingId=null;
+    throw err;
+   }
+  }
+  const mediaMatch=/^([a-zA-Z0-9_-]{1,80})\/media$/.exec(rest);
+  if(mediaMatch){
+   if(req.method!=='GET')return send(405,{error:'Method not allowed'});
+   const recId=mediaMatch[1];
+   const rec=store.getRecording(recId);
+   if(!rec||rec.status!=='ready')return send(404,{error:'Recording not found.'});
+   const opened=await blobs.openReadStream('recordings',rec.blobKey,req.headers.range);
+   if(!opened)return send(404,{error:'Recording media file missing.'});
+   const contentLength=opened.end-opened.start+1;
+   const headers={
+    'Content-Type':rec.mime||'video/webm',
+    'Accept-Ranges':'bytes',
+    'Content-Length':String(contentLength),
+    'X-Content-Type-Options':'nosniff',
+    'Cache-Control':'no-store'
+   };
+   if(opened.partial){
+    headers['Content-Range']=`bytes ${opened.start}-${opened.end}/${opened.size}`;
+    res.writeHead(206,headers);
+   }else{
+    res.writeHead(200,headers);
+   }
+   opened.stream.pipe(res);
+   return;
+  }
+  const recId=rest;
+  if(!/^[a-zA-Z0-9_-]{1,80}$/.test(recId))return send(400,{error:'Invalid recording id.'});
+  if(req.method==='DELETE'){
+   const removed=store.deleteRecording(recId);
+   if(!removed)return send(404,{error:'Recording not found.'});
+   if(session?.recordingId===recId)session.recordingId=null;
+   await blobs.remove('recordings',removed.blobKey);
+   return send(200,{ok:true});
+  }
+  return send(405,{error:'Method not allowed'});
  }
  if(url.pathname==='/history/sessions'){
   if(!operatorAuthorized(req))return send(403,{error:'Forbidden'});
