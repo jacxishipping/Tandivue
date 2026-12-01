@@ -1,6 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { configuredOrigin } from './origin.mjs';
 import { AGENT_PATH, parseStreamFrame, rpc, streamFrame } from './agent-wire.mjs';
+import { hostRegistration } from './host-identity.mjs';
 const token = process.env.HOST_TOKEN;
 if (!token || token.length < 32) throw Error('HOST_TOKEN must contain at least 32 characters');
 const gateway = configuredOrigin(process.env.GATEWAY_URL || process.env.PUBLIC_BRIDGE_URL, 'GATEWAY_URL');
@@ -64,8 +65,8 @@ async function handleRpc(ws, msg) {
 }
 
 const pairingCode = process.env.PAIRING_CODE || '';
-const agentRegistration = process.env.AGENT_REGISTRATION_SECRET || '';
-const gatewayTenant = process.env.GATEWAY_TENANT_ID || '';
+// The published Windows host inherits TANDIVUE_* from the user environment and does not remap them.
+const { secret: agentRegistration, tenant: gatewayTenant } = hostRegistration();
 
 function connect() {
   const protocols = ['nsl1', `bearer.${token}`];

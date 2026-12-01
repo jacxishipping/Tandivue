@@ -187,7 +187,11 @@ public sealed partial class MainWindow : Window
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested)
         {
-            throw new TimeoutException("The session gateway did not become ready within 15 seconds. Check Node.js and gateway port 8090.");
+            var waited = RemoteGateway ? 45 : 15;
+            var hint = RemoteGateway
+                ? "The cloud gateway did not accept this host. Check the registration settings and that this PC can reach the public gateway."
+                : "Check Node.js and gateway port 8090.";
+            throw new TimeoutException($"The session gateway did not become ready within {waited} seconds. {hint}");
         }
     }
 
