@@ -1,36 +1,52 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
-import type {FormEvent,PointerEvent as ReactPointerEvent} from 'react';
+import type {DragEvent,FormEvent,PointerEvent as ReactPointerEvent} from 'react';
 import {randomParticipantName,readParticipantName,sanitizeParticipantName,writeParticipantName} from '../lib/participant.mjs';
 import styles from './session-tools.module.css';
 
 type Point=[number,number];
 type Message={id:string;name:string;text:string;createdAt:number};
 type Annotation={id:string;color:string;points:Point[];createdAt:number};
+type SharedFile={id:string;name:string;size:number;mime:string;sha256:string;uploaderName:string;createdAt:number};
 
 type Props={
  endpoint:string;
  token:string;
  admissionToken?:string;
  chatOpen:boolean;
+ filesOpen:boolean;
  drawing:boolean;
  onChatClose:()=>void;
+ onFilesClose:()=>void;
 };
 
 const colors=['#f8c56a','#f3736c','#7ab8ff'];
+const MAX_UPLOAD_BYTES=50*1024*1024;
 
-export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onChatClose}:Props){
+function formatBytes(bytes:number){
+ if(bytes<1024)return `${bytes} B`;
+ if(bytes<1024*1024)return `${(bytes/1024).toFixed(1)} KiB`;
+ return `${(bytes/(1024*1024)).toFixed(1)} MiB`;
+}
+
+export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,drawing,onChatClose,onFilesClose}:Props){
  const [messages,setMessages]=useState<Message[]>([]);
  const [annotations,setAnnotations]=useState<Annotation[]>([]);
+ const [files,setFiles]=useState<SharedFile[]>([]);
+ const [allowFiles,setAllowFiles]=useState(true);
  const [currentPoints,setCurrentPoints]=useState<Point[]|null>(null);
  const [draft,setDraft]=useState('');
  const [participant,setParticipant]=useState('Participant');
  const [color,setColor]=useState(colors[0]);
  const [error,setError]=useState('');
  const [sending,setSending]=useState(false);
+ const [uploading,setUploading]=useState(false);
+ const [downloadingId,setDownloadingId]=useState('');
+ const [dragging,setDragging]=useState(false);
  const current=useRef<Point[]|null>(null);
  const mounted=useRef(true);
+ const fileInput=useRef<HTMLInputElement>(null);
 
  useEffect(()=>{
   mounted.current=true;
@@ -47,13 +63,23 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onC
 
  async function refresh(){
   try{
-   const response=await fetch(new URL('/activity',endpoint),{headers:authHeaders(),cache:'no-store'});
-   const data=await response.json();
-   if(!response.ok)throw Error(typeof data?.error==='string'?data.error:'Could not load session activity.');
+   const [activityRes,filesRes]=await Promise.all([
+    fetch(new URL('/activity',endpoint),{headers:authHeaders(),cache:'no-store'}),
+    fetch(new URL('/files',endpoint),{headers:authHeaders(),cache:'no-store'})
+   ]);
+   const data=await activityRes.json();
+   if(!activityRes.ok)throw Error(typeof data?.error==='string'?data.error:'Could not load session activity.');
    if(!Array.isArray(data.messages)||!Array.isArray(data.annotations))throw Error('The gateway returned invalid session activity.');
    if(!mounted.current)return;
    setMessages(data.messages);
    setAnnotations(data.annotations);
+   if(filesRes.ok){
+    const fileData=await filesRes.json().catch(()=>null);
+    if(fileData&&Array.isArray(fileData.files)&&mounted.current){
+     setFiles(fileData.files);
+     if(typeof fileData.allowFiles==='boolean')setAllowFiles(fileData.allowFiles);
+    }
+   }
    setError('');
   }catch(cause){if(mounted.current)setError((cause as Error).message);}
  }
@@ -63,6 +89,7 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onC
   let pending=false;
   setMessages([]);
   setAnnotations([]);
+  setFiles([]);
   setError('');
   current.current=null;
   setCurrentPoints(null);
@@ -103,6 +130,68 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onC
    await refresh();
   }catch(cause){if(mounted.current)setError((cause as Error).message);}
   finally{if(mounted.current)setSending(false);}
+ }
+
+ async function uploadFile(file:File){
+  if(uploading)return;
+  if(file.size===0){setError('Cannot upload an empty file.');return;}
+  if(file.size>MAX_UPLOAD_BYTES){setError('Files must be 50 MiB or smaller.');return;}
+  setUploading(true);
+  setError('');
+  try{
+   const response=await fetch(new URL('/files',endpoint),{
+    method:'POST',
+    headers:authHeaders({
+     'Content-Type':file.type||'application/octet-stream',
+     'X-File-Name':encodeURIComponent(file.name),
+     'X-Uploader-Name':encodeURIComponent(sanitizeParticipantName(participant)||'Participant')
+    }),
+    body:file
+   });
+   const result=await response.json().catch(()=>({}));
+   if(!response.ok)throw Error(typeof result?.error==='string'?result.error:'File upload failed.');
+   await refresh();
+  }catch(cause){
+   if(mounted.current)setError((cause as Error).message);
+  }finally{
+   if(mounted.current)setUploading(false);
+   if(fileInput.current)fileInput.current.value='';
+  }
+ }
+
+ async function downloadFile(file:SharedFile){
+  if(downloadingId)return;
+  setDownloadingId(file.id);
+  setError('');
+  try{
+   const response=await fetch(new URL(`/files/${encodeURIComponent(file.id)}`,endpoint),{
+    headers:authHeaders(),
+    cache:'no-store'
+   });
+   if(!response.ok){
+    const data=await response.json().catch(()=>({}));
+    throw Error(typeof data?.error==='string'?data.error:'Could not download file.');
+   }
+   const blob=await response.blob();
+   const url=URL.createObjectURL(blob);
+   const link=document.createElement('a');
+   link.href=url;
+   link.download=file.name;
+   link.click();
+   window.setTimeout(()=>URL.revokeObjectURL(url),60000);
+  }catch(cause){
+   if(mounted.current)setError((cause as Error).message);
+  }finally{
+   if(mounted.current)setDownloadingId('');
+  }
+ }
+
+ function handleDrop(event:DragEvent<HTMLDivElement>){
+  event.preventDefault();
+  setDragging(false);
+  if(!allowFiles||uploading)return;
+  const dropped=event.dataTransfer.files?.[0];
+  if(dropped)void uploadFile(dropped);
  }
 
  function pointFromEvent(event:ReactPointerEvent<SVGSVGElement>):Point|null{
@@ -174,7 +263,7 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onC
    {colors.map(value=><button key={value} type="button" className={`${styles.color}${color===value?` ${styles.selected}`:''}`} style={{backgroundColor:value}} aria-label={`Use ${value} pen`} aria-pressed={color===value} onClick={()=>setColor(value)}/>)}
    <button type="button" onClick={()=>void clearAnnotations()}>Clear marks</button>
   </div>}
-  {error&&!chatOpen&&<div className={styles.notice} role="alert">{error}</div>}
+  {error&&!chatOpen&&!filesOpen&&<div className={styles.notice} role="alert">{error}</div>}
   {chatOpen&&<aside className={styles.chat} aria-label="In-call chat">
    <div className={styles.chatHead}><div><strong>In-call chat</strong><label className={styles.nameLine}>Name<input aria-label="Your name in this session" maxLength={40} value={participant} onChange={event=>{const next=event.currentTarget.value;setParticipant(next);writeParticipantName(window.sessionStorage,next);}}/></label></div><button type="button" aria-label="Close chat" onClick={onChatClose}>Close</button></div>
    <div className={styles.log} role="log" aria-live="polite">
@@ -189,6 +278,32 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,drawing,onC
     <textarea id="collab-message" maxLength={1000} rows={2} placeholder="Write a message…" value={draft} onChange={event=>setDraft(event.currentTarget.value)}/>
     <button type="submit" disabled={sending||!draft.trim()}>{sending?'Sending…':'Send'}</button>
    </form>
+  </aside>}
+  {filesOpen&&<aside className={styles.chat} aria-label="Session files">
+   <div className={styles.chatHead}><div><strong>Session files</strong><small>Removed when the session ends</small></div><button type="button" aria-label="Close files" onClick={onFilesClose}>Close</button></div>
+   {allowFiles?(
+    <div
+     className={`${styles.dropzone}${dragging?` ${styles.dropzoneActive}`:''}`}
+     onDragOver={e=>{e.preventDefault();setDragging(true);}}
+     onDragLeave={()=>setDragging(false)}
+     onDrop={handleDrop}>
+     <input ref={fileInput} type="file" className={styles.srOnly} aria-label="Choose a file to share" onChange={e=>{const picked=e.currentTarget.files?.[0];if(picked)void uploadFile(picked);}}/>
+     <span>Drop a file here (up to 50 MiB)</span>
+     <button type="button" disabled={uploading} onClick={()=>fileInput.current?.click()}>{uploading?'Uploading…':'Choose file'}</button>
+    </div>
+   ):(
+    <p className={styles.empty} style={{padding:'12px 14px'}}>File sharing is turned off by the host.</p>
+   )}
+   <div className={styles.log} aria-live="polite">
+    {files.length?files.map(file=><div className={styles.fileRow} key={file.id}>
+     <div className={styles.fileMeta}>
+      <strong title={file.name}>{file.name}</strong>
+      <small>{formatBytes(file.size)} · {file.uploaderName} · {file.sha256.slice(0,8)}</small>
+     </div>
+     <button type="button" disabled={downloadingId===file.id} onClick={()=>void downloadFile(file)}>{downloadingId===file.id?'Saving…':'Download'}</button>
+    </div>):<p className={styles.empty}>No files shared in this session yet.</p>}
+   </div>
+   {error&&<p className={styles.error} role="alert">{error}</p>}
   </aside>}
  </>;
 }

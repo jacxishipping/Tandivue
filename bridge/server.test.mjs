@@ -160,9 +160,9 @@ test('revocation during an engine clipboard read does not disclose text',async t
 });
 
 test('clipboard rejects over-limit reads and invalid text',async t=>{
- let writes=0;const state=await clipboardSetup(t,{clipboard:async()=> 'x'.repeat(4097),setClipboard:async()=>{writes++;}});
+ let writes=0;const state=await clipboardSetup(t,{clipboard:async()=> 'x'.repeat(65537),setClipboard:async()=>{writes++;}});
  const response=await state.clipboard({read:true});assert.equal(response.status,413);
- assert.deepEqual(await response.json(),{error:'Clipboard text exceeds 4 KiB'});
+ assert.deepEqual(await response.json(),{error:'Clipboard text exceeds 64 KiB'});
  for(const value of [null,17,'\0'])assert.equal((await state.clipboard({text:value})).status,400);
  assert.equal(writes,0);
 });
