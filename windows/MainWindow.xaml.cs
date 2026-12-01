@@ -24,6 +24,7 @@ public sealed partial class MainWindow : Window
     CancellationTokenSource? startup;
     Task? starting;
     Process? bridge;
+    WindowCaptureEngine? windowEngine;
     Task<string>? bridgeOutput, bridgeError;
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating, startingUp;
@@ -42,11 +43,7 @@ public sealed partial class MainWindow : Window
         WebOrigin.Text = Environment.GetEnvironmentVariable("TANDIVUE_WEB_ORIGIN") ?? saved.WebOrigin;
         PublicEndpoint.Text = Environment.GetEnvironmentVariable("TANDIVUE_GATEWAY_URL") ?? saved.PublicEndpoint;
         ProjectPath.Text = Environment.GetEnvironmentVariable("TANDIVUE_ROOT") ?? Environment.GetEnvironmentVariable("SCREENSHARE_ROOT") ?? saved.ProjectPath;
-        var displays = HostStartup.CaptureDisplays();
-        if (saved.OutputDevice != null && displays.All(display => display.DeviceName != saved.OutputDevice))
-            displays.Add(new(saved.OutputDevice, $"Unavailable display ({saved.OutputDevice})"));
-        CaptureDisplay.ItemsSource = displays;
-        CaptureDisplay.SelectedItem = displays.First(display => display.DeviceName == saved.OutputDevice);
+        PopulateCaptureTargets(saved.OutputDevice);
         Control.IsEnabled = false;
         WaitingRoom.IsEnabled = false;
         Pause.IsEnabled = false;
@@ -112,11 +109,31 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(SecondaryColumn, wide ? 0 : 1);
     }
 
+    void PopulateCaptureTargets(string? preferredDevice = null)
+    {
+        var current = CaptureDisplay.SelectedItem as CaptureTarget;
+        var targets = WindowCaptureLogic.EnumerateCapturableTargets(Environment.ProcessId);
+        if (preferredDevice != null && targets.All(t => t.IsWindow || t.DeviceName != preferredDevice))
+            targets.Insert(1, new("display", preferredDevice, 0, $"Unavailable display ({preferredDevice})"));
+        CaptureDisplay.ItemsSource = targets;
+        if (current != null)
+        {
+            var match = targets.FirstOrDefault(t =>
+                t.Kind == current.Kind &&
+                (t.IsWindow ? t.WindowHandle == current.WindowHandle : t.DeviceName == current.DeviceName));
+            if (match != null) { CaptureDisplay.SelectedItem = match; return; }
+        }
+        CaptureDisplay.SelectedItem = targets.FirstOrDefault(t => !t.IsWindow && t.DeviceName == preferredDevice) ?? targets[0];
+    }
+
+    void RefreshTargets_Click(object sender, RoutedEventArgs e) => PopulateCaptureTargets();
+
     void UpdateStartButton()
     {
         Start.Content = startingUp ? "Starting..." : share.Length > 0 ? "Sharing active" : "Start sharing";
         Start.IsEnabled = !closing && !startingUp && share.Length == 0;
         CaptureDisplay.IsEnabled = !closing && !startingUp && share.Length == 0;
+        RefreshTargets.IsEnabled = !closing && !startingUp && share.Length == 0;
     }
 
     void TrySetMicaBackdrop()
@@ -218,12 +235,12 @@ public sealed partial class MainWindow : Window
                 throw new Exception("Choose the Tandivue project folder in Connection settings, or run the prepared portable build.");
             if (!System.IO.File.Exists(System.IO.Path.Combine(ProjectPath.Text, "node_modules", "screen-relay", "dist", "cli", "relay.mjs")))
                 throw new InvalidOperationException("The desktop engine dependency is missing. Run npm ci in the Tandivue project folder or use a prepared portable build.");
-            var selectedDisplay = CaptureDisplay.SelectedItem as CaptureDisplay
-                ?? throw new InvalidOperationException("Choose a display before starting the share.");
-            if (selectedDisplay.DeviceName is string outputDevice &&
+            var selectedTarget = CaptureDisplay.SelectedItem as CaptureTarget
+                ?? throw new InvalidOperationException("Choose a display or window before starting the share.");
+            if (!selectedTarget.IsWindow && selectedTarget.DeviceName is string outputDevice &&
                 HostStartup.CaptureDisplays().All(display => display.DeviceName != outputDevice))
                 throw new InvalidOperationException("The selected display is no longer available. Choose a connected display and try again.");
-            var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text, selectedDisplay.DeviceName);
+            var settings = new ConnectionSettings(HostStartup.Origin(WebOrigin.Text, "Web application origin"), HostStartup.Origin(PublicEndpoint.Text, "Public gateway URL"), ProjectPath.Text, selectedTarget.IsWindow ? null : selectedTarget.DeviceName);
             HostStartup.RequireSeparateGateway(settings.WebOrigin, settings.PublicEndpoint);
             var remoteGateway = !HostStartup.IsLoopback(new Uri(settings.PublicEndpoint).Host);
             HostStartup.RequireFreePort(8080);
@@ -242,12 +259,31 @@ public sealed partial class MainWindow : Window
                 UpdateDashboardPairingUi();
             }
             Status.Severity = InfoBarSeverity.Informational;
-            Status.Title = "Starting desktop engine...";
-            Status.Message = "First-time setup may take several minutes.";
-            ownsEngine = true;
-            await RunRelay(startup.Token, HostStartup.RelayUpArguments(relayName, settings.OutputDevice));
-            var state = await RunRelay(startup.Token, "status", "--name", relayName, "--show-token");
-            var engine = HostStartup.Engine(state, relayName);
+            EngineConnection engine;
+            if (selectedTarget.IsWindow)
+            {
+                Status.Title = "Starting window capture...";
+                Status.Message = $"Sharing only \"{selectedTarget.Label.Replace("Window: ", "")}\".";
+                windowEngine = new WindowCaptureEngine((nint)selectedTarget.WindowHandle, 8080);
+                windowEngine.TargetWindowClosed += () => DispatcherQueue.TryEnqueue(async () =>
+                {
+                    await EndSharing();
+                    Status.Severity = InfoBarSeverity.Warning;
+                    Status.Title = "Shared window closed";
+                    Status.Message = "Sharing stopped because the selected window was closed.";
+                });
+                windowEngine.Start();
+                engine = new EngineConnection(windowEngine.LocalUrl, windowEngine.Token);
+            }
+            else
+            {
+                Status.Title = "Starting desktop engine...";
+                Status.Message = "First-time setup may take several minutes.";
+                ownsEngine = true;
+                await RunRelay(startup.Token, HostStartup.RelayUpArguments(relayName, settings.OutputDevice));
+                var state = await RunRelay(startup.Token, "status", "--name", relayName, "--show-token");
+                engine = HostStartup.Engine(state, relayName);
+            }
             startup.Token.ThrowIfCancellationRequested();
             Status.Title = remoteGateway ? "Connecting to cloud gateway..." : "Connecting session gateway...";
             var info = new ProcessStartInfo(NodePath) { WorkingDirectory = ProjectPath.Text, UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true };
@@ -402,6 +438,12 @@ public sealed partial class MainWindow : Window
             catch (InvalidOperationException) { }
             catch (Exception ex) { failure = ex; }
             finally { bridge.Dispose(); bridge = null; bridgeOutput = null; bridgeError = null; }
+        }
+        if (windowEngine != null)
+        {
+            try { await windowEngine.DisposeAsync(); }
+            catch (Exception ex) { failure = ex; }
+            finally { windowEngine = null; }
         }
         if (ownsEngine)
         {

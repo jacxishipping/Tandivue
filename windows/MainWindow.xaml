@@ -62,16 +62,23 @@
                         Content="Start sharing"
                         Style="{StaticResource TandivuePrimaryButtonStyle}" />
                     <StackPanel Spacing="6">
-                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Screen to share" />
-                        <ComboBox
-                            x:Name="CaptureDisplay"
-                            AutomationProperties.AutomationId="CaptureDisplay"
-                            AutomationProperties.Name="Screen to share"
-                            DisplayMemberPath="Label"
-                            SelectedValuePath="DeviceName" />
+                        <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Screen or window to share" />
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <ComboBox
+                                x:Name="CaptureDisplay"
+                                AutomationProperties.AutomationId="CaptureDisplay"
+                                AutomationProperties.Name="Screen or window to share"
+                                DisplayMemberPath="Label"
+                                MinWidth="280" />
+                            <Button
+                                x:Name="RefreshTargets"
+                                AutomationProperties.AutomationId="RefreshTargets"
+                                Click="RefreshTargets_Click"
+                                Content="Refresh" />
+                        </StackPanel>
                         <TextBlock
                             Style="{StaticResource HintTextStyle}"
-                            Text="Choose a connected display. Window sharing is not available yet." />
+                            Text="Choose a full display or a single application window. Single-window mode keeps background windows private." />
                     </StackPanel>
                     <Border Style="{StaticResource TandivueCardStyle}">
                         <StackPanel Spacing="14">
