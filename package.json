@@ -9,7 +9,7 @@
     "test": "node --test bridge/*.test.mjs"
   },
   "dependencies": {
-    "screen-relay": "0.1.5",
+    "screen-relay": "0.1.6",
     "ws": "8.23.1"
   },
   "engines": {
