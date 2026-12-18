@@ -154,6 +154,23 @@ test('the viewer decodes H.264 frames and acknowledges them', async ({ browser }
   }
 });
 
+test('the viewer reconnects and resumes decoding after the engine drops', async ({ browser }) => {
+  const context = await browser.newContext();
+  try {
+    const page = await openViewer(context);
+    await waitAdmitted(page);
+    await waitForDecodedFrame(page);
+    const before = await engineState();
+    const dropped = await fetch(`${session.engine}/drop`, { method: 'POST' });
+    expect(dropped.ok).toBe(true);
+    await expect.poll(async () => (await engineState()).connections.length).toBeGreaterThan(before.connections.length);
+    await waitForDecodedFrame(page);
+    await expect.poll(async () => (await engineState()).totalAcks).toBeGreaterThan(before.totalAcks);
+  } finally {
+    await context.close();
+  }
+});
+
 test('view-only viewers cannot send input to the engine', async ({ browser }) => {
   const context = await browser.newContext();
   try {

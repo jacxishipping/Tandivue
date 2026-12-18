@@ -100,6 +100,15 @@ const engine = http.createServer((req, res) => {
     }));
     return;
   }
+  if (req.url === '/drop' && req.method === 'POST') {
+    let dropped = 0;
+    for (const client of engineWss.clients) {
+      client.terminate();
+      dropped += 1;
+    }
+    res.end(JSON.stringify({ dropped }));
+    return;
+  }
   if (req.headers.authorization !== `Bearer ${engineToken}`) {
     res.writeHead(401).end('{}');
     return;
