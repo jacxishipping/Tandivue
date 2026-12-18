@@ -10,7 +10,7 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "screen-relay": "0.1.5",
+    "screen-relay": "0.2.0",
     "ws": "8.23.1"
   },
   "engines": {
