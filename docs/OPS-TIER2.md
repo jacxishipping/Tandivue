@@ -9,7 +9,7 @@ Operational baseline for running jacxilabs (or any VPS) with on-call style expec
 | `GET /api/health` | Web (Next.js) | None | Uptime, Node version, optional `BUILD_SHA` |
 | `GET /health` | Edge gateway | None | Liveness |
 | `GET /ready` | Edge gateway | None | JSON summary (agents, peers, session flags) |
-| `GET /metrics` | Edge gateway | Optional `METRICS_TOKEN` | Same counters as `/ready`; use for dashboards |
+| `GET /metrics` | Edge gateway | `METRICS_TOKEN` by default | Same counters as `/ready`; closed unless a token is configured |
 
 Synthetic checks from your laptop or CI:
 
@@ -17,6 +17,14 @@ Synthetic checks from your laptop or CI:
 WEB_DOMAIN=tandivue.jacxilabs.com STREAM_DOMAIN=streaming.jacxilabs.com \
   METRICS_TOKEN='…' ./scripts/smoke-production.sh
 ```
+
+Rate limiting uses the socket address unless `TRUST_PROXY_HOPS` is set. The
+deployed nginx is one proxy hop, so production uses `TRUST_PROXY_HOPS=1`; the
+rightmost forwarded entry is used so a client-supplied prefix cannot spoof it.
+
+`HISTORY_RETENTION_DAYS` defaults to 90. Ended sessions, meetings, and their
+recording blobs are pruned at gateway startup and hourly; set it to `0` to keep
+history indefinitely. `METRICS_PUBLIC=1` is for local development only.
 
 On the VPS after deploy:
 

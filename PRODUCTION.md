@@ -77,7 +77,9 @@ Template: `scripts/gateway.env.example`
 | `AGENT_REGISTRATION_SECRET` | Yes | Shared secret required on `/_agent` WebSocket upgrades from Windows hosts. |
 | `GATEWAY_TENANT_ID` | Recommended | Tenant shard identifier; must match `TANDIVUE_GATEWAY_TENANT_ID` on Windows hosts. |
 | `PAIRING_TTL_MS` | Optional | Pairing code lifetime in ms (default `900000` = 15 min). |
-| `METRICS_TOKEN` | Optional | Bearer / `X-Metrics-Token` secret protecting `GET /metrics`. |
+| `TRUST_PROXY_HOPS` | Yes behind nginx | Number of proxies that append `X-Forwarded-For` (the bundled nginx setup uses `1`; `0` when directly reachable). |
+| `HISTORY_RETENTION_DAYS` | Optional | Ended-session/meeting and recording-blob retention in days (default `90`; `0` keeps forever). |
+| `METRICS_TOKEN` | Optional | Bearer / `X-Metrics-Token` secret protecting `GET /metrics`; without it, metrics return `403`. |
 
 ### 3.2 Web Application (`/etc/tandivue/web.env`)
 Template: `scripts/web.env.example`
@@ -88,6 +90,7 @@ Template: `scripts/web.env.example`
 | `DASHBOARD_AUTH_USER` / `DASHBOARD_AUTH_PASSWORD` | If `basic` | Basic auth credentials. Also synced to `/etc/tandivue/dashboard.htpasswd` for Nginx on deploy. |
 | `OIDC_JWKS_URL`, `OIDC_ISSUER`, `OIDC_AUDIENCE` | If `jwt` | OIDC / JWT verification settings (Auth0, Clerk, Entra ID, etc.). |
 | `DASHBOARD_AUTH_TRUSTED_HEADER` | If `trusted-header` | Identity header from oauth2-proxy / Cloudflare Access (default `x-forwarded-email`). |
+| `DASHBOARD_AUTH_TRUST_PROXY` | If `trusted-header` | Must be `1`; enable only when the proxy overwrites the identity header. |
 | `PUBLIC_BRIDGE_URL` | Yes | Edge gateway HTTPS origin used by server-side `/api/pair`. |
 | `WEB_ORIGIN` | Yes | Public dashboard HTTPS origin. |
 | `PAIRING_SERVICE_KEY` | Yes | Must match `/etc/tandivue/gateway.env`. |
@@ -140,7 +143,7 @@ Configure these repository secrets and variables:
 | `EC2_HOST` | Secret | VPS hostname or IP. |
 | `EC2_USER` | Secret | SSH username (e.g. `ubuntu`). |
 | `EC2_SSH_KEY` | Secret | Private SSH key (PEM). |
-| `METRICS_TOKEN` | Secret | Optional; enables `/metrics` check in post-deploy smoke test. |
+| `METRICS_TOKEN` | Secret | Token for the protected `/metrics` endpoint and its post-deploy smoke check. |
 | `WEB_DOMAIN` | Variable | Optional override (default `tandivue.jacxilabs.com`). |
 | `STREAM_DOMAIN` | Variable | Optional override (default `streaming.jacxilabs.com`). |
 
@@ -202,7 +205,7 @@ Output is written to `dist/tandivue-windows-x64/` and `dist/Tandivue-0.1.0-windo
 | `GET /api/health` | Web (`:3000`) | None | Process uptime, Node version, optional `BUILD_SHA`. |
 | `GET /health` | Edge gateway (`:8090`) | None | Liveness check (`"status":"ok"`). |
 | `GET /ready` | Edge gateway (`:8090`) | None | Readiness & live counters (agents, peers, sessions). |
-| `GET /metrics` | Edge gateway (`:8090`) | Optional `METRICS_TOKEN` | Operational counters for scrapers/dashboards. |
+| `GET /metrics` | Edge gateway (`:8090`) | `METRICS_TOKEN` by default | Operational counters for scrapers/dashboards; `METRICS_PUBLIC=1` is local-dev only. |
 
 ### 6.2 Synthetic Smoke Test
 Run after every deploy or configuration change:
@@ -271,7 +274,7 @@ sudo bash /opt/tandivue/scripts/install-journal-siem.sh /opt/tandivue
 
 ### Runtime & Capacity Limits
 - **In-memory state:** All sessions, tokens, chat, and annotations live strictly in gateway RAM. Sessions expire after **1 hour** or **15 minutes** without active streams; restarting the gateway invalidates all links.
-- **Exclusive control & clipboard:** Only one guest may hold remote control at a time; view-only sockets forward ACK frames only. Clipboard sync is explicit, controller-only, and capped at **4 KiB**.
+- **Exclusive control & clipboard:** Only one guest may hold remote control at a time; view-only sockets forward ACK frames only. Clipboard sync is explicit and controller-only; text is capped at **64 KiB** and PNG images at **2 MiB** by default.
 - **Browser recording:** Processed client-side in WebM (video only, no audio/chat/annotations) with a **512 MiB** in-memory cap.
 - **Browser support:** Primary targets are Chrome and Edge with H.264 WebCodecs support.
 - **Scaling:** A single edge gateway process holds all active sessions; scale vertically first. Zero-downtime deploys require multi-instance load balancing (not included in the single-VPS setup).

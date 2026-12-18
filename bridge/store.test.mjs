@@ -157,6 +157,7 @@ test('SQLite store prunes old ended sessions and cascading messages', () => {
   try {
     store.recordSessionStart({ id: 'old-session', startedAt: 1000 });
     store.appendMessage({ id: 'm1', sessionId: 'old-session', senderName: 'A', text: 'old', createdAt: 1100 });
+    const oldRecording = store.createRecording({ sessionId: 'old-session', title: 'old recording', mime: 'video/webm', createdAt: 1200 });
     store.recordSessionEnd('old-session', { endedAt: 2000, endReason: 'ended' });
 
     store.recordSessionStart({ id: 'new-session', startedAt: 9000 });
@@ -165,6 +166,7 @@ test('SQLite store prunes old ended sessions and cascading messages', () => {
 
     const pruned = store.pruneHistory(5000);
     assert.equal(pruned.sessionsDeleted, 1);
+    assert.deepEqual(pruned.recordingBlobKeys, [oldRecording.blobKey]);
     assert.equal(store.getSessionDetail('old-session'), null);
     assert.equal(store.getSessionDetail('new-session')?.messages.length, 1);
   } finally {

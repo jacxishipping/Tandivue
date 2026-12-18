@@ -25,3 +25,21 @@ test('gateway exposes health, ready, and metrics endpoints', async (t) => {
   assert.equal(metricsBody.streamPeers, 0);
   assert.equal(metricsBody.agentsConnected, 0);
 });
+
+test('metrics are closed unless a token or the explicit public flag is configured', async (t) => {
+  const gateway = await createGateway({ HOST_TOKEN: key });
+  await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => gateway.close());
+  const base = `http://127.0.0.1:${gateway.server.address().port}`;
+  assert.equal((await fetch(`${base}/metrics`)).status, 403);
+});
+
+test('metrics can be exposed explicitly for local development', async (t) => {
+  const gateway = await createGateway({ HOST_TOKEN: key, METRICS_PUBLIC: '1' });
+  await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => gateway.close());
+  const base = `http://127.0.0.1:${gateway.server.address().port}`;
+  const metrics = await fetch(`${base}/metrics`);
+  assert.equal(metrics.status, 200);
+  assert.equal((await metrics.json()).streamPeers, 0);
+});

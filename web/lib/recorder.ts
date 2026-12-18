@@ -168,15 +168,24 @@ export async function startCompositeRecording(options: CompositeRecorderOptions)
       const chunkBlob = event.data;
       uploadChain = uploadChain.then(async () => {
         if (uploadFailed) return;
-        const res = await fetch(`/api/recordings/${encodeURIComponent(cloudRecordingId)}/chunks`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream', ...cloudHeaders },
-          body: chunkBlob,
-        });
-        if (!res.ok) {
+        let failed = false;
+        try {
+          const res = await fetch(`/api/recordings/${encodeURIComponent(cloudRecordingId)}/chunks`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/octet-stream', ...cloudHeaders },
+            body: chunkBlob,
+          });
+          if (!res.ok) {
+            failed = true;
+            const errData = await res.json().catch(() => ({}));
+            onStatus?.(typeof errData?.error === 'string' ? errData.error : 'Cloud recording upload failed.', true);
+          }
+        } catch {
+          failed = true;
+          onStatus?.('Cloud recording upload failed.', true);
+        }
+        if (failed) {
           uploadFailed = true;
-          const errData = await res.json().catch(() => ({}));
-          onStatus?.(typeof errData?.error === 'string' ? errData.error : 'Cloud recording upload failed.', true);
           if (recorder.state !== 'inactive') recorder.stop();
         }
       });
@@ -219,15 +228,23 @@ export async function startCompositeRecording(options: CompositeRecorderOptions)
       try {
         await uploadChain;
         if (mode === 'cloud' && cloudRecordingId) {
+          if (uploadFailed) {
+            await fetch(`/api/recordings/${encodeURIComponent(cloudRecordingId)}`, {
+              method: 'DELETE',
+              headers: cloudHeaders,
+            }).catch(() => {});
+            onStatus?.('Cloud recording upload failed; the incomplete recording was discarded.', true);
+            return;
+          }
           const durationMs = Math.max(0, Date.now() - startedAt);
           const doneRes = await fetch(`/api/recordings/${encodeURIComponent(cloudRecordingId)}/complete`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json', ...cloudHeaders },
             body: JSON.stringify({ durationMs }),
           });
-          if (doneRes.ok && !uploadFailed) {
+          if (doneRes.ok) {
             onStatus?.('Cloud recording saved to Session History.');
-          } else if (!uploadFailed) {
+          } else {
             onStatus?.('Cloud recording could not be finalized.', true);
           }
           return;

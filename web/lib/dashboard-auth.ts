@@ -1,4 +1,5 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet } from 'jose/jwks/remote';
+import { jwtVerify } from 'jose/jwt/verify';
 
 export type DashboardSession = { subject: string; email?: string };
 
@@ -7,7 +8,10 @@ function readEnv(name: string) {
 }
 
 function authMode() {
-  return readEnv('DASHBOARD_AUTH_MODE').toLowerCase() || 'off';
+  const configured = readEnv('DASHBOARD_AUTH_MODE').trim().toLowerCase();
+  if (configured) return configured;
+  // Fail closed in production: an unset mode must never mean anonymous access.
+  return process.env.NODE_ENV === 'production' ? 'required' : 'off';
 }
 
 function safeEqual(a: string, b: string) {
@@ -63,6 +67,9 @@ async function jwtSession(request: Request): Promise<DashboardSession | null> {
 }
 
 function trustedHeaderSession(request: Request): DashboardSession | null {
+  // The header is only trustworthy behind a proxy that overwrites it. Require
+  // an explicit acknowledgement so a direct request cannot impersonate a user.
+  if (readEnv('DASHBOARD_AUTH_TRUST_PROXY') !== '1') return null;
   const headerName = readEnv('DASHBOARD_AUTH_TRUSTED_HEADER') || 'x-forwarded-email';
   const value = request.headers.get(headerName);
   if (!value?.trim()) return null;

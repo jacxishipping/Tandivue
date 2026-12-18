@@ -13,6 +13,7 @@ test('edge gateway accepts host commands when agent is connected', async (t) => 
     GATEWAY_ROLE: 'edge',
     WEB_ORIGIN: 'https://tandivue.example',
     PUBLIC_BRIDGE_URL: 'https://streaming.example',
+    PAIRING_SERVICE_KEY: 'p'.repeat(48),
   }, { ws: { WebSocketServer, WebSocket } });
   await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
   t.after(() => gateway.close());
@@ -44,7 +45,7 @@ test('edge gateway accepts host commands when agent is connected', async (t) => 
   assert.equal(new URLSearchParams(new URL(body.link).hash.slice(1)).get('endpoint'), 'https://streaming.example');
   const paired = await fetch(`${base}/pair`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example' },
+    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example', 'X-Pairing-Service-Key': 'p'.repeat(48) },
     body: JSON.stringify({ code: pairing.display }),
   });
   assert.equal(paired.status, 200);

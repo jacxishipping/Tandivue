@@ -25,6 +25,7 @@ public sealed partial class MainWindow : Window
     Task? starting;
     Process? bridge;
     WindowCaptureEngine? windowEngine;
+    ViewerWindow? viewer;
     Task<string>? bridgeOutput, bridgeError;
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating, startingUp;
@@ -50,6 +51,7 @@ public sealed partial class MainWindow : Window
         EndSession.IsEnabled = false;
         CopyLink.IsEnabled = false;
         OpenViewer.IsEnabled = false;
+        OpenBrowser.IsEnabled = false;
         Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
         HostKey.Text = key;
         http.DefaultRequestHeaders.Authorization = new("Bearer", key);
@@ -149,7 +151,7 @@ public sealed partial class MainWindow : Window
         startup?.Cancel();
         if (starting != null) await starting;
         try { await Stop(); }
-        finally { tray.Dispose(); http.Dispose(); Close(); }
+        finally { CloseViewer(); tray.Dispose(); http.Dispose(); Close(); }
     }
 
     string NodePath => System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe")) ? System.IO.Path.Combine(AppContext.BaseDirectory, "node.exe") : "node";
@@ -362,9 +364,10 @@ public sealed partial class MainWindow : Window
     {
         if (session.GetProperty("id").ValueKind == JsonValueKind.Null)
         {
+            CloseViewer();
             share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0; lobbyCount = 0;
             UpdateStartButton();
-            CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; EndSession.IsEnabled = false;
+            CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; OpenBrowser.IsEnabled = false; EndSession.IsEnabled = false;
             Guests.ItemsSource = new[] { "Start sharing to see connected guests." };
             LobbyGuests.ItemsSource = Array.Empty<LobbyGuestItem>();
             LobbyCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -379,6 +382,7 @@ public sealed partial class MainWindow : Window
         if (newShare != share)
         {
             share = newShare; Link.Text = share;
+            viewer?.Navigate(share);
             using var generator = new QRCodeGenerator();
             using var data = generator.CreateQrCode(share, QRCodeGenerator.ECCLevel.Q);
             using var code = new PngByteQRCode(data);
@@ -391,7 +395,7 @@ public sealed partial class MainWindow : Window
         }
         UpdateStartButton();
         Control.IsEnabled = true; WaitingRoom.IsEnabled = true; Pause.IsEnabled = true; EndSession.IsEnabled = true;
-        CopyLink.IsEnabled = true; OpenViewer.IsEnabled = true;
+        CopyLink.IsEnabled = true; OpenViewer.IsEnabled = true; OpenBrowser.IsEnabled = true;
         Control.IsOn = session.GetProperty("control").GetBoolean();
         WaitingRoom.IsOn = session.TryGetProperty("waitingRoom", out var waitingProp) && waitingProp.ValueKind == JsonValueKind.True;
         bool paused = session.GetProperty("paused").GetBoolean();
@@ -450,12 +454,13 @@ public sealed partial class MainWindow : Window
             try { await RunRelay(CancellationToken.None, "down", "--name", relayName); ownsEngine = false; }
             catch (Exception ex) { failure = ex; }
         }
+        CloseViewer();
         share = ""; Link.Text = ""; Qr.Source = null; Qr.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed; QrPlaceholder.Visibility = Microsoft.UI.Xaml.Visibility.Visible; guestCount = 0; lobbyCount = 0;
         UpdateStartButton();
         var wasUpdating = updating;
         updating = true;
         Control.IsOn = false; Control.IsEnabled = false; WaitingRoom.IsOn = false; WaitingRoom.IsEnabled = false; Pause.IsEnabled = false; EndSession.IsEnabled = false;
-        CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; Pause.Content = "Pause sharing";
+        CopyLink.IsEnabled = false; OpenViewer.IsEnabled = false; OpenBrowser.IsEnabled = false; Pause.Content = "Pause sharing";
         updating = wasUpdating;
         LobbyGuests.ItemsSource = Array.Empty<LobbyGuestItem>();
         LobbyCard.Visibility = Microsoft.UI.Xaml.Visibility.Collapsed;
@@ -489,7 +494,28 @@ public sealed partial class MainWindow : Window
         var url = $"{WebOrigin.Text.TrimEnd('/')}/?pair={Uri.EscapeDataString(dashboardPairing)}";
         Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
     }
-    void Open_Click(object sender, RoutedEventArgs e) { if (share.Length > 0) Process.Start(new ProcessStartInfo(share) { UseShellExecute = true }); }
+    void Open_Click(object sender, RoutedEventArgs e)
+    {
+        if (share.Length == 0) return;
+        if (viewer == null)
+        {
+            viewer = new ViewerWindow();
+            viewer.Closed += Viewer_Closed;
+        }
+        viewer.Navigate(share);
+        viewer.Activate();
+    }
+    void Viewer_Closed(object sender, WindowEventArgs args)
+    {
+        if (ReferenceEquals(sender, viewer)) viewer = null;
+    }
+    void CloseViewer()
+    {
+        var open = viewer;
+        viewer = null;
+        open?.Close();
+    }
+    void OpenBrowser_Click(object sender, RoutedEventArgs e) { if (share.Length > 0) Process.Start(new ProcessStartInfo(share) { UseShellExecute = true }); }
     async void Control_Toggled(object sender, RoutedEventArgs e)
     {
         if (updating) return;

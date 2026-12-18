@@ -129,6 +129,22 @@
   white-space: nowrap;
 }
 
+.unreadBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-left: 5px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #f8c56a;
+  color: #14181b;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+
 .chatHead button,
 .compose button {
   padding: 6px 9px;

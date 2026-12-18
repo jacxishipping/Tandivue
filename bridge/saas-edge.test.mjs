@@ -26,6 +26,7 @@ test('pairing is single-use when redeemed', async (t) => {
     GATEWAY_ROLE: 'edge',
     WEB_ORIGIN: 'https://tandivue.example',
     PUBLIC_BRIDGE_URL: 'https://streaming.example',
+    PAIRING_SERVICE_KEY: serviceKey,
   }, { ws: { WebSocketServer, WebSocket } });
   await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
   t.after(() => gateway.close());
@@ -36,13 +37,13 @@ test('pairing is single-use when redeemed', async (t) => {
   agent.send(JSON.stringify({ op: 'register', pairingCode: pairing.display }));
   const first = await fetch(`${base}/pair`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example' },
+    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example', 'X-Pairing-Service-Key': serviceKey },
     body: JSON.stringify({ code: pairing.display }),
   });
   assert.equal(first.status, 200);
   const second = await fetch(`${base}/pair`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example' },
+    headers: { 'Content-Type': 'application/json', Origin: 'https://tandivue.example', 'X-Pairing-Service-Key': serviceKey },
     body: JSON.stringify({ code: pairing.display }),
   });
   assert.equal(second.status, 404);
@@ -103,4 +104,20 @@ test('pairing requires service key when PAIRING_SERVICE_KEY is set', async (t) =
   });
   assert.equal(ok.status, 200);
   agent.close();
+});
+
+test('edge operator and pairing APIs reject Origin-only callers when no service key is configured', async (t) => {
+  const { WebSocketServer, WebSocket } = await import('ws');
+  const gateway = await createGateway({
+    GATEWAY_ROLE: 'edge',
+    WEB_ORIGIN: 'https://tandivue.example',
+    PUBLIC_BRIDGE_URL: 'https://streaming.example',
+  }, { ws: { WebSocketServer, WebSocket } });
+  await new Promise((resolve) => gateway.server.listen(0, '127.0.0.1', resolve));
+  t.after(() => gateway.close());
+  const base = `http://127.0.0.1:${gateway.server.address().port}`;
+  const headers = { 'Content-Type': 'application/json', Origin: 'https://tandivue.example' };
+  assert.equal((await fetch(`${base}/pair`, { method: 'POST', headers, body: JSON.stringify({ code: 'ABCD1234' }) })).status, 403);
+  assert.equal((await fetch(`${base}/history/sessions`, { headers })).status, 403);
+  assert.equal((await fetch(`${base}/recordings`, { headers })).status, 403);
 });

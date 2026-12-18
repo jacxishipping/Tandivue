@@ -1,0 +1,66 @@
+<Window
+    x:Class="ScreenShare.Host.ViewerWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Title="Tandivue viewer">
+    <Grid Background="{ThemeResource ApplicationPageBackgroundThemeBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+        <Grid
+            Padding="16,10"
+            Background="{ThemeResource LayerFillColorDefaultBrush}"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0,0,0,1"
+            ColumnSpacing="12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                <FontIcon FontSize="16" Foreground="{StaticResource TandivueAccentBrush}" Glyph="&#xE7F4;" />
+                <TextBlock
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="Tandivue viewer"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    x:Name="ViewerHost"
+                    MaxWidth="460"
+                    Style="{StaticResource HintTextStyle}"
+                    TextTrimming="CharacterEllipsis"
+                    VerticalAlignment="Center" />
+            </StackPanel>
+            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                <Button
+                    x:Name="ReloadViewer"
+                    AutomationProperties.AutomationId="ReloadViewer"
+                    Click="Reload_Click"
+                    Content="Reload"
+                    IsEnabled="False" />
+                <Button
+                    x:Name="OpenInBrowser"
+                    AutomationProperties.AutomationId="OpenInBrowser"
+                    Click="OpenInBrowser_Click"
+                    Content="Open in browser"
+                    IsEnabled="False" />
+            </StackPanel>
+        </Grid>
+        <Grid Grid.Row="1">
+            <WebView2 x:Name="Viewer" />
+            <ProgressRing
+                x:Name="Loading"
+                Width="48"
+                Height="48"
+                HorizontalAlignment="Center"
+                IsActive="False"
+                VerticalAlignment="Center" />
+            <InfoBar
+                x:Name="ViewerStatus"
+                Margin="16"
+                IsClosable="False"
+                IsOpen="False"
+                VerticalAlignment="Top" />
+        </Grid>
+    </Grid>
+</Window>

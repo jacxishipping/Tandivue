@@ -178,6 +178,7 @@ export function createStore(env = process.env) {
     totalRecordingBytes: db.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total FROM recordings WHERE status IN ('uploading', 'ready')"),
     pruneOldSessions: db.prepare('DELETE FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?'),
     pruneOldMeetings: db.prepare("DELETE FROM meetings WHERE status IN ('ended', 'cancelled') AND updated_at < ?"),
+    pruneRecordingBlobs: db.prepare('SELECT blob_key AS blobKey FROM recordings WHERE session_id IN (SELECT id FROM sessions WHERE ended_at IS NOT NULL AND ended_at < ?)'),
   };
 
   function createMeeting({ title, scheduledStart, scheduledEnd = null, hostSubject = 'operator', waitingRoom = true, allowControl = false, allowFiles = true, now = Date.now() }) {
@@ -327,9 +328,10 @@ export function createStore(env = process.env) {
   }
 
   function pruneHistory(cutoffMs) {
+    const recordingBlobKeys = stmts.pruneRecordingBlobs.all(cutoffMs).map(row => row.blobKey);
     const sessionsDeleted = stmts.pruneOldSessions.run(cutoffMs).changes;
     const meetingsDeleted = stmts.pruneOldMeetings.run(cutoffMs).changes;
-    return { sessionsDeleted, meetingsDeleted };
+    return { sessionsDeleted, meetingsDeleted, recordingBlobKeys };
   }
 
   function close() {

@@ -11,6 +11,7 @@ import {createBlobStore} from './blobs.mjs';
 import {createWindowsRichClipboard,isValidPng} from './windows-clipboard.mjs';
 import {createStore} from './store.mjs';
 import {buildIceServers,createRtcRoomManager,MAX_RTC_PEERS,RTC_PROTOCOL} from './rtc-signaling.mjs';
+import {createClientIpResolver} from './client-ip.mjs';
 
 export async function createGateway(env=process.env, dependencies={}) {
 const {WebSocketServer,WebSocket}=dependencies.ws||await import('ws');
@@ -28,6 +29,7 @@ const maxSessionFilesBytes=Number(env.MAX_SESSION_FILES_BYTES||200*1024*1024);
 const maxRecordingChunkBytes=Number(env.MAX_RECORDING_CHUNK_BYTES||12*1024*1024);
 const maxRecordingBytes=Number(env.MAX_RECORDING_BYTES||2*1024*1024*1024);
 const maxTotalRecordingsBytes=Number(env.MAX_TOTAL_RECORDINGS_BYTES||20*1024*1024*1024);
+const historyRetentionMs=Math.max(0,Number(env.HISTORY_RETENTION_DAYS??90)*86400000)||0;
 const edge=env.GATEWAY_ROLE==='edge';
 const admin=env.HOST_TOKEN;
 if(!edge&&(!admin||admin.length<32))throw Error('HOST_TOKEN must contain at least 32 characters');
@@ -49,7 +51,7 @@ const fileAttempts=new Map();
 const meetingJoinAttempts=new Map();
 function clearPairingsFor(token){for(const [code,entry] of pairings)if(entry.token===token)pairings.delete(code);}
 function agentReady(token){const a=agents.get(token);return a?.ws?.readyState===1;}
-function clientIp(req){return req.headers['x-forwarded-for']?.split(',')[0]?.trim()||req.socket.remoteAddress||'';}
+const clientIp=createClientIpResolver(env);
 function rateBucket(map,key,limit,windowMs){const slot=map.get(key)||{count:0,reset:now()+windowMs};if(now()>slot.reset){slot.count=0;slot.reset=now()+windowMs;}slot.count++;map.set(key,slot);return slot.count<=limit;}
 function pairAllowed(req){return rateBucket(pairAttempts,clientIp(req),24,60000);}
 function lobbyJoinAllowed(req){return rateBucket(lobbyAttempts,clientIp(req),24,60000);}
@@ -92,12 +94,12 @@ function resolveAdmission(admissionToken){
 }
 function pairingAuthorized(req){
  if(pairingService)return equal(pairingService,pairingServiceKey(req.headers));
- return !!req.headers.origin;
+ return !edge&&req.headers.origin===origin;
 }
 function operatorAuthorized(req){
  if(hostAuthorized(req.headers.authorization))return true;
  if(pairingService)return equal(pairingService,pairingServiceKey(req.headers));
- return req.headers.origin===origin;
+ return !edge&&req.headers.origin===origin;
 }
 function operatorSubject(req){
  const raw=typeof req.headers['x-operator-subject']==='string'?req.headers['x-operator-subject'].trim():'';
@@ -130,6 +132,11 @@ function attachAgent(token,ws){
 let session=null;const peers=new Map();let controller=null;let hostCommands=Promise.resolve();
 function disconnect(code=4000,reason='Session changed'){for(const p of peers.values()){p.socket.close(code,reason);if(edge&&p.id)p.closeUpstream?.();else p.upstream?.close();}peers.clear();controller=null;if(code===4004)rtc.disconnectAll(code,reason);}
 function prune(){if(session&&isExpired(session,peers.size>0,now())){store.recordSessionEnd(session.id,{endedAt:now(),endReason:'expired'});disconnect(4004,'Session expired');clearSessionBlobs(session);activityAttempts.delete(session.token);fileAttempts.delete(session.token);session=null;}}
+async function pruneHistory(){
+ if(!historyRetentionMs)return;
+ const removed=store.pruneHistory(now()-historyRetentionMs);
+ if(removed.recordingBlobKeys.length)await blobs.removeMany('recordings',removed.recordingBlobKeys);
+}
 function snapshot(){prune();return session?{id:session.id,meetingId:session.meetingId||null,meetingTitle:session.meetingTitle||null,paused:session.paused,control:session.control,waitingRoom:session.waitingRoom,allowFiles:session.allowFiles,recording:!!session.recordingId,hostAdmissionToken:session.hostAdmission,expires:session.expires,viewers:[...peers].map(([id,p])=>({id,guestId:p.guestId||null,name:p.name||('Browser '+id.slice(0,4)),controlling:controller===id,isHost:!!p.isHost})),lobby:[...session.lobby.values()].filter(e=>e.status==='pending').map(e=>({id:e.id,name:e.name,requestedAt:e.requestedAt})),files:session.files,link:`${origin}/s/${session.id}#${new URLSearchParams({endpoint,token:session.token})}`}:{id:null,viewers:[],lobby:[],files:[]};}
 function hasControllerCredential(header){const peer=controller?peers.get(controller):null;return !!peer&&equal(header,peer.credential);}
 async function body(req,maxBytes=4096){
@@ -184,6 +191,8 @@ const server=http.createServer(async(req,res)=>{
   if(metricsToken){
    const provided=bearer(req.headers.authorization)||(typeof req.headers['x-metrics-token']==='string'?req.headers['x-metrics-token']:'');
    if(!provided||!equal(provided,metricsToken))return send(403,{error:'Forbidden'});
+  }else if(env.METRICS_PUBLIC!=='1'){
+   return send(403,{error:'Metrics require METRICS_TOKEN (or METRICS_PUBLIC=1 for local development).'});
   }
   prune();
   return send(200,{ts:new Date().toISOString(),...operationalMetrics()});
@@ -754,10 +763,13 @@ server.on('upgrade',async(req,socket,head)=>{
  });
 });
 const timer=setInterval(prune,10000);timer.unref();
-return {server,store,close:async()=>{clearInterval(timer);if(session)store.recordSessionEnd(session.id,{endedAt:now(),endReason:'shutdown'});disconnect(4004,'Session ended');rtc.disconnectAll(4004,'Session ended');clearSessionBlobs(session);wss.close();rtcWss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await blobs.close();store.close();}};
+const historyTimer=historyRetentionMs?setInterval(()=>{void pruneHistory().catch(()=>{});},3600000):null;historyTimer?.unref();
+void pruneHistory().catch(()=>{});
+return {server,store,close:async()=>{clearInterval(timer);if(historyTimer)clearInterval(historyTimer);if(session)store.recordSessionEnd(session.id,{endedAt:now(),endReason:'shutdown'});disconnect(4004,'Session ended');rtc.disconnectAll(4004,'Session ended');clearSessionBlobs(session);wss.close();rtcWss.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));await blobs.close();store.close();}};
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const edge=process.env.GATEWAY_ROLE==='edge';
+ if(edge&&!process.env.PAIRING_SERVICE_KEY)console.warn('PAIRING_SERVICE_KEY is not set: operator and pairing APIs are disabled in edge mode.');
  const gateway=await createGateway();
  gateway.server.on('error',error=>{console.error(error.message);process.exitCode=1;});
  const bind=process.env.GATEWAY_BIND||(edge?'0.0.0.0':'127.0.0.1');

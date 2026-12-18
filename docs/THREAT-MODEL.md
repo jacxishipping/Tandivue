@@ -5,7 +5,7 @@ Internet-facing jacxilabs deployment. One edge process, one Windows host per ses
 ## Assets
 
 - Live desktop pixels and optional remote control
-- Clipboard text (capped at 4 KiB)
+- Clipboard text (64 KiB default) and PNG images (2 MiB default)
 - Host key (controls the session API until the agent disconnects)
 - Pairing code (single-use, short TTL)
 - Viewer link (capability URL; the token is in the fragment)

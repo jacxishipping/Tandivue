@@ -21,6 +21,8 @@ type Props={
  onFilesClose:()=>void;
  onAnnotationsChange?:(annotations:Annotation[])=>void;
  onCloudRecordingChange?:(active:boolean)=>void;
+ onUnreadChange?:(count:number)=>void;
+ onOpenChat?:()=>void;
 };
 
 const colors=['#f8c56a','#f3736c','#7ab8ff'];
@@ -32,7 +34,7 @@ function formatBytes(bytes:number){
  return `${(bytes/(1024*1024)).toFixed(1)} MiB`;
 }
 
-export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,drawing,onChatClose,onFilesClose,onAnnotationsChange,onCloudRecordingChange}:Props){
+export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,drawing,onChatClose,onFilesClose,onAnnotationsChange,onCloudRecordingChange,onUnreadChange,onOpenChat}:Props){
  const [messages,setMessages]=useState<Message[]>([]);
  const [annotations,setAnnotations]=useState<Annotation[]>([]);
  const [files,setFiles]=useState<SharedFile[]>([]);
@@ -49,11 +51,41 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,d
  const current=useRef<Point[]|null>(null);
  const mounted=useRef(true);
  const fileInput=useRef<HTMLInputElement>(null);
+ const knownMessages=useRef<Set<string>>(new Set());
+ const messagesSeeded=useRef(false);
+ const unread=useRef(0);
+ const baseTitle=useRef('');
+ const chatOpenRef=useRef(chatOpen);
+ const participantRef=useRef(participant);
+ const onOpenChatRef=useRef(onOpenChat);
+ chatOpenRef.current=chatOpen;
+ participantRef.current=participant;
+ onOpenChatRef.current=onOpenChat;
 
  useEffect(()=>{
   mounted.current=true;
   return()=>{mounted.current=false;};
  },[]);
+
+ useEffect(()=>{
+  baseTitle.current=document.title;
+  return()=>{document.title=baseTitle.current;};
+ },[]);
+
+ function setUnreadCount(next:number){
+  unread.current=next;
+  onUnreadChange?.(next);
+  const base=baseTitle.current||'Tandivue';
+  document.title=next>0?`(${next>99?'99+':next}) ${base}`:base;
+ }
+
+ useEffect(()=>{
+  if(!chatOpen)return;
+  setUnreadCount(0);
+  if(typeof Notification!=='undefined'&&Notification.permission==='default'){
+   void Notification.requestPermission();
+  }
+ },[chatOpen]);
 
  function authHeaders(extra?:Record<string,string>){
   return {
@@ -73,7 +105,25 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,d
    if(!activityRes.ok)throw Error(typeof data?.error==='string'?data.error:'Could not load session activity.');
    if(!Array.isArray(data.messages)||!Array.isArray(data.annotations))throw Error('The gateway returned invalid session activity.');
    if(!mounted.current)return;
-   setMessages(data.messages);
+   const incoming=data.messages as Message[];
+   setMessages(incoming);
+   if(!messagesSeeded.current){
+    messagesSeeded.current=true;
+    for(const message of incoming)knownMessages.current.add(message.id);
+   }else{
+    const fresh=incoming.filter(message=>!knownMessages.current.has(message.id));
+    for(const message of incoming)knownMessages.current.add(message.id);
+    if(knownMessages.current.size>600)knownMessages.current=new Set(incoming.slice(-200).map(message=>message.id));
+    const fromOthers=fresh.filter(message=>message.name!==participantRef.current);
+    if(fromOthers.length){
+     if(!chatOpenRef.current)setUnreadCount(Math.min(99,unread.current+fromOthers.length));
+     if(document.hidden&&typeof Notification!=='undefined'&&Notification.permission==='granted'){
+      const latest=fromOthers[fromOthers.length-1];
+      const notice=new Notification(`New message from ${latest.name}`,{body:latest.text.slice(0,140),tag:'tandivue-chat'});
+      notice.onclick=()=>{window.focus();onOpenChatRef.current?.();notice.close();};
+     }
+    }
+   }
    setAnnotations(data.annotations);
    onAnnotationsChange?.(data.annotations);
    onCloudRecordingChange?.(!!data.recording);
@@ -95,6 +145,9 @@ export function SessionTools({endpoint,token,admissionToken,chatOpen,filesOpen,d
   setAnnotations([]);
   setFiles([]);
   setError('');
+  knownMessages.current=new Set();
+  messagesSeeded.current=false;
+  setUnreadCount(0);
   current.current=null;
   setCurrentPoints(null);
   const load=async()=>{

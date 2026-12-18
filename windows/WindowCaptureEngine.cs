@@ -35,17 +35,23 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
     const uint MouseEventAbsolute = 0x8000;
     const uint MouseEventVirtualDesk = 0x4000;
     const uint KeyEventKeyUp = 0x0002;
+    const uint SrcCopy = 0x00CC0020;
+    const int MaxWsMessageBytes = 64 * 1024;
 
     readonly nint targetHwnd;
     readonly HttpListener listener = new();
     readonly CancellationTokenSource cts = new();
     readonly ConcurrentDictionary<Guid, StreamClient> clients = new();
     readonly SemaphoreSlim inputGate = new(1, 1);
+    readonly object controllerLock = new();
+    readonly object clipboardLock = new();
+    readonly BlockingCollection<Action> clipboardWork = new();
     readonly string token;
     readonly int port;
 
     Task? acceptLoop;
     Task? captureLoop;
+    Thread? clipboardThread;
     Guid? controllerId;
     uint generation = 1;
     uint sequence;
@@ -55,6 +61,10 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
     public event Action? TargetWindowClosed;
     public string LocalUrl => $"http://127.0.0.1:{port}";
     public string Token => token;
+
+    Guid? GetControllerId() { lock (controllerLock) return controllerId; }
+    void SetControllerId(Guid? id) { lock (controllerLock) controllerId = id; }
+    bool IsController(Guid id) { lock (controllerLock) return controllerId == id; }
 
     sealed class StreamClient(Guid id, WebSocket socket, bool takeControl)
     {
@@ -207,8 +217,8 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
 
         if (take)
         {
-            var prev = controllerId;
-            controllerId = id;
+            var prev = GetControllerId();
+            SetControllerId(id);
             if (prev is Guid oldId && clients.TryRemove(oldId, out var oldClient))
             {
                 try { await oldClient.Socket.CloseAsync((WebSocketCloseStatus)4001, "Control taken", CancellationToken.None); } catch { }
@@ -224,15 +234,41 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
         }
 
         var buffer = new byte[4096];
+        using var message = new MemoryStream();
+        var discardMessage = false;
         try
         {
             while (ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
             {
                 var result = await ws.ReceiveAsync(buffer, ct);
                 if (result.MessageType == WebSocketMessageType.Close) break;
-                if (result.MessageType == WebSocketMessageType.Binary && result.EndOfMessage && take && controllerId == id)
+                if (result.MessageType != WebSocketMessageType.Binary)
                 {
-                    if (NslProtocol.TryParseInput(buffer.AsSpan(0, result.Count), out var inputGen, out var input) && inputGen == generation)
+                    message.SetLength(0);
+                    discardMessage = false;
+                    continue;
+                }
+                if (discardMessage)
+                {
+                    if (result.EndOfMessage) discardMessage = false;
+                    continue;
+                }
+                message.Write(buffer, 0, result.Count);
+                if (message.Length > MaxWsMessageBytes)
+                {
+                    message.SetLength(0);
+                    discardMessage = true;
+                    continue;
+                }
+                if (!result.EndOfMessage) continue;
+                var payload = message.GetBuffer();
+                var payloadLength = (int)message.Length;
+                message.SetLength(0);
+                if (!take || !IsController(id)) continue;
+                const int inputSize = NslProtocol.HeaderSize + NslProtocol.InputSize;
+                for (var offset = 0; offset + inputSize <= payloadLength; offset += inputSize)
+                {
+                    if (TryParseInputAt(payload, offset, out var inputGen, out var input) && inputGen == generation)
                     {
                         await ApplyWindowInputAsync(input);
                     }
@@ -243,7 +279,7 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
         finally
         {
             clients.TryRemove(id, out _);
-            if (controllerId == id) controllerId = null;
+            if (IsController(id)) SetControllerId(null);
             if (ws.State == WebSocketState.Open)
             {
                 try { await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Closed", CancellationToken.None); } catch { }
@@ -299,7 +335,7 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
                     framesSinceKey = 0;
                     Interlocked.Exchange(ref forceKeyframe, 1);
 
-                    if (controllerId is Guid cid && clients.TryGetValue(cid, out var ctrl))
+                    if (GetControllerId() is Guid cid && clients.TryGetValue(cid, out var ctrl))
                     {
                         await ctrl.SendBinaryAsync(NslProtocol.EncodeControlReady(generation, (ushort)w, (ushort)h), ct);
                     }
@@ -311,11 +347,30 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
                     continue;
                 }
 
+                var captured = false;
                 using (var g = Graphics.FromImage(bitmap!))
                 {
                     var hdc = g.GetHdc();
-                    try { _ = PrintWindow(targetHwnd, hdc, PwRenderFullContent); }
+                    try
+                    {
+                        captured = PrintWindow(targetHwnd, hdc, PwRenderFullContent);
+                        if (!captured)
+                        {
+                            var windowDc = GetWindowDC(targetHwnd);
+                            if (windowDc != 0)
+                            {
+                                try { captured = BitBlt(hdc, 0, 0, w, h, windowDc, 0, 0, SrcCopy); }
+                                finally { _ = ReleaseDC(targetHwnd, windowDc); }
+                            }
+                        }
+                    }
                     finally { g.ReleaseHdc(hdc); }
+                }
+                if (!captured)
+                {
+                    var remaining = frameIntervalMs - (int)(sw.ElapsedMilliseconds - tickStart);
+                    if (remaining > 0) await Task.Delay(remaining, ct);
+                    continue;
                 }
 
                 var needKey = Interlocked.Exchange(ref forceKeyframe, 0) != 0 || framesSinceKey >= targetFps * 2;
@@ -389,6 +444,9 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
         finally { inputGate.Release(); }
     }
 
+    static bool TryParseInputAt(byte[] payload, int offset, out uint generation, out ParsedInputEvent input) =>
+        NslProtocol.TryParseInput(payload.AsSpan(offset, NslProtocol.HeaderSize + NslProtocol.InputSize), out generation, out input);
+
     static void SendMouseInput(int screenX, int screenY, ParsedInputEvent input)
     {
         var vLeft = GetSystemMetrics(76);
@@ -428,36 +486,51 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
         _ = SendInput(1, new[] { item }, Marshal.SizeOf<NativeInput>());
     }
 
-    static Task<string> ReadClipboardTextStaAsync()
+    void EnsureClipboardThread()
     {
-        var tcs = new TaskCompletionSource<string>();
-        var thread = new Thread(() =>
+        lock (clipboardLock)
         {
-            try { tcs.SetResult(System.Windows.Forms.Clipboard.ContainsText() ? System.Windows.Forms.Clipboard.GetText() : ""); }
-            catch (Exception ex) { tcs.SetException(ex); }
-        });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
+            if (clipboardThread != null) return;
+            var thread = new Thread(() =>
+            {
+                foreach (var work in clipboardWork.GetConsumingEnumerable())
+                {
+                    try { work(); } catch { }
+                }
+            }) { IsBackground = true };
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            clipboardThread = thread;
+        }
+    }
+
+    Task<T> RunOnClipboardThreadAsync<T>(Func<T> action)
+    {
+        var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+        try
+        {
+            EnsureClipboardThread();
+            clipboardWork.Add(() =>
+            {
+                try { tcs.TrySetResult(action()); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            });
+        }
+        catch (Exception ex) { tcs.TrySetException(ex); }
         return tcs.Task;
     }
 
-    static Task WriteClipboardTextStaAsync(string text)
-    {
-        var tcs = new TaskCompletionSource();
-        var thread = new Thread(() =>
+    Task<string> ReadClipboardTextStaAsync() =>
+        RunOnClipboardThreadAsync(() =>
+            System.Windows.Forms.Clipboard.ContainsText() ? System.Windows.Forms.Clipboard.GetText() : "");
+
+    async Task WriteClipboardTextStaAsync(string text) =>
+        await RunOnClipboardThreadAsync(() =>
         {
-            try
-            {
-                if (string.IsNullOrEmpty(text)) System.Windows.Forms.Clipboard.Clear();
-                else System.Windows.Forms.Clipboard.SetText(text);
-                tcs.SetResult();
-            }
-            catch (Exception ex) { tcs.SetException(ex); }
+            if (string.IsNullOrEmpty(text)) System.Windows.Forms.Clipboard.Clear();
+            else System.Windows.Forms.Clipboard.SetText(text);
+            return true;
         });
-        thread.SetApartmentState(ApartmentState.STA);
-        thread.Start();
-        return tcs.Task;
-    }
 
     static async Task WriteJsonAsync(HttpListenerResponse res, int status, object payload)
     {
@@ -482,6 +555,8 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
         clients.Clear();
         if (captureLoop != null) { try { await captureLoop; } catch { } }
         if (acceptLoop != null) { try { await acceptLoop; } catch { } }
+        clipboardWork.CompleteAdding();
+        clipboardThread?.Join(1000);
         cts.Dispose();
     }
 
@@ -496,6 +571,9 @@ internal sealed class WindowCaptureEngine : IAsyncDisposable
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool GetWindowRect(nint hwnd, out NativeRect rect);
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool PrintWindow(nint hwnd, nint hdcBlt, uint flags);
+    [DllImport("user32.dll")] static extern nint GetWindowDC(nint hwnd);
+    [DllImport("user32.dll")] static extern int ReleaseDC(nint hwnd, nint hdc);
+    [DllImport("gdi32.dll")] [return: MarshalAs(UnmanagedType.Bool)] static extern bool BitBlt(nint hdcDest, int x, int y, int width, int height, nint hdcSrc, int srcX, int srcY, uint rop);
     [DllImport("user32.dll")] static extern nint WindowFromPoint(NativePoint point);
     [DllImport("user32.dll")] static extern nint GetAncestor(nint hwnd, uint flags);
     [DllImport("user32.dll")] static extern nint GetForegroundWindow();
