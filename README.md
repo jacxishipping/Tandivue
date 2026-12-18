@@ -133,6 +133,7 @@ After installing dependencies with `npm ci` in the root and `web/`:
 
 ```powershell
 npm test
+npm run test:e2e
 node --check bridge/server.mjs
 npm --prefix web run typecheck
 npm run build
@@ -144,6 +145,8 @@ dotnet build windows/ScreenShare.Host.csproj -c Release -p:Platform=x64
 dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-transitive
 ./scripts/publish-windows.ps1
 ```
+
+`npm run test:e2e` runs the Playwright browser suite in `tests/e2e/` against a real gateway and a stub screen-relay engine on ports 8090/3100 (install once with `npx playwright install chromium`). It covers the viewer lobby, chat/unread badges, and file sharing; it does not decode real H.264 frames.
 
 The `-- (Get-Command node -CommandType Application).Source` suffix on the native checks command is required: the runner needs the Node.js executable path for its child-process checks, and if the argument is omitted or split by spaces in the path, it exits non-zero and prints the corrected invocation.
 
