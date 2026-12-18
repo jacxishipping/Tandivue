@@ -2,7 +2,8 @@ import { test, expect, type BrowserContext, type Page } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 
-type Session = { base: string; hostToken: string; id: string; token: string; link: string };
+type Session = { base: string; engine: string; hostToken: string; id: string; token: string; link: string };
+type EngineConnection = { kind: 'view' | 'control'; inputs: { type: string; key: number; x: number; y: number; buttons: number }[]; acks: number; closed: boolean };
 
 const session: Session = JSON.parse(
   fs.readFileSync(path.join(process.cwd(), 'tests', 'e2e', '.session.json'), 'utf8'),
@@ -20,6 +21,12 @@ async function host(action?: Record<string, unknown>) {
   return response.json();
 }
 
+async function engineState(): Promise<{ connections: EngineConnection[]; totalInputs: number; totalAcks: number }> {
+  const response = await fetch(`${session.engine}/state`);
+  if (!response.ok) throw new Error(`Engine state failed: ${response.status} ${await response.text()}`);
+  return response.json();
+}
+
 async function openViewer(context: BrowserContext): Promise<Page> {
   const page = await context.newPage();
   await page.goto(session.link);
@@ -28,6 +35,22 @@ async function openViewer(context: BrowserContext): Promise<Page> {
 
 async function waitAdmitted(page: Page) {
   await expect(page.getByText('View only', { exact: true })).toBeVisible();
+}
+
+async function waitForDecodedFrame(page: Page) {
+  const canvas = page.locator('canvas');
+  await expect(canvas).toHaveAttribute('width', '320');
+  await expect(canvas).toHaveAttribute('height', '240');
+  await expect(page.getByText(/320×240 · .* fps decoded/)).toBeVisible();
+}
+
+async function interactWithCanvas(page: Page) {
+  const canvas = page.locator('canvas');
+  const box = await canvas.boundingBox();
+  if (!box) throw new Error('Canvas is not visible.');
+  await canvas.click({ position: { x: box.width / 2, y: box.height / 2 } });
+  await page.keyboard.press('KeyA');
+  await page.mouse.wheel(0, 120);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -107,5 +130,69 @@ test('a shared file appears for other viewers and downloads', async ({ browser }
     const snapshot = await host();
     for (const file of snapshot.files || []) await host({ action: 'deleteFile', fileId: file.id });
     await host({ action: 'files', enabled: false });
+  }
+});
+
+test('the viewer decodes H.264 frames and acknowledges them', async ({ browser }) => {
+  const context = await browser.newContext();
+  try {
+    const page = await openViewer(context);
+    await waitAdmitted(page);
+    await waitForDecodedFrame(page);
+    const painted = await page.locator('canvas').evaluate((element: HTMLCanvasElement) => {
+      const data = element.getContext('2d')?.getImageData(0, 0, element.width, element.height).data;
+      let nonBlank = 0;
+      if (data) for (let index = 0; index < data.length; index += 4) {
+        if (data[index] || data[index + 1] || data[index + 2] || data[index + 3]) nonBlank += 1;
+      }
+      return nonBlank;
+    });
+    expect(painted).toBeGreaterThan(0);
+    await expect.poll(async () => (await engineState()).totalAcks).toBeGreaterThan(0);
+  } finally {
+    await context.close();
+  }
+});
+
+test('view-only viewers cannot send input to the engine', async ({ browser }) => {
+  const context = await browser.newContext();
+  try {
+    const page = await openViewer(context);
+    await waitAdmitted(page);
+    await waitForDecodedFrame(page);
+    const before = await engineState();
+    await interactWithCanvas(page);
+    await page.waitForTimeout(500);
+    const after = await engineState();
+    expect(after.totalInputs).toBe(before.totalInputs);
+    expect(after.totalAcks).toBeGreaterThan(before.totalAcks);
+  } finally {
+    await context.close();
+  }
+});
+
+test('requesting control hands the viewer a generation and forwards input', async ({ browser }) => {
+  await host({ action: 'permission', control: true });
+  const context = await browser.newContext();
+  try {
+    const page = await openViewer(context);
+    await waitAdmitted(page);
+    await waitForDecodedFrame(page);
+    await page.getByRole('button', { name: 'Request control' }).click();
+    await expect(page.getByText('Controlling', { exact: true })).toBeVisible();
+    await waitForDecodedFrame(page);
+    await interactWithCanvas(page);
+    await expect.poll(async () => {
+      const state = await engineState();
+      return state.connections.filter((connection) => connection.kind === 'control')
+        .reduce((sum, connection) => sum + connection.inputs.length, 0);
+    }).toBeGreaterThan(0);
+    const types = (await engineState()).connections
+      .filter((connection) => connection.kind === 'control')
+      .flatMap((connection) => connection.inputs.map((input) => input.type));
+    expect(types).toEqual(expect.arrayContaining(['pointerMove', 'buttonDown', 'keyDown']));
+  } finally {
+    await context.close();
+    await host({ action: 'permission', control: false });
   }
 });

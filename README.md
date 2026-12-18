@@ -146,7 +146,7 @@ dotnet list windows/ScreenShare.Host.csproj package --vulnerable --include-trans
 ./scripts/publish-windows.ps1
 ```
 
-`npm run test:e2e` runs the Playwright browser suite in `tests/e2e/` against a real gateway and a stub screen-relay engine on ports 8090/3100 (install once with `npx playwright install chromium`). It covers the viewer lobby, chat/unread badges, and file sharing; it does not decode real H.264 frames.
+`npm run test:e2e` runs the Playwright browser suite in `tests/e2e/` against a real gateway and a stub screen-relay engine on ports 8090/3100 (install once with `npx playwright install chromium`). It covers the viewer lobby, chat/unread badges, file sharing, decoding a committed H.264 fixture into the canvas, view-only input denial, and control handoff with forwarded input. Regenerate the stream fixture with `node tests/e2e/make-stream-fixture.mjs` after changing its dimensions or frame count.
 
 The `-- (Get-Command node -CommandType Application).Source` suffix on the native checks command is required: the runner needs the Node.js executable path for its child-process checks, and if the argument is omitted or split by spaces in the path, it exits non-zero and prints the corrected invocation.
 
