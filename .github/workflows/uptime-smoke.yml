@@ -8,7 +8,7 @@ on:
 
 jobs:
   smoke:
-    runs-on: ubuntu-latest
+    runs-on: runcloud-standard-4
     env:
       WEB_DOMAIN: ${{ vars.WEB_DOMAIN }}
       STREAM_DOMAIN: ${{ vars.STREAM_DOMAIN }}
