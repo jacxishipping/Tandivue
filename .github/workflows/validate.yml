@@ -2,7 +2,7 @@ name: Validate
 on: [push, pull_request, workflow_dispatch]
 jobs:
   gateway:
-    runs-on: ubuntu-latest
+    runs-on: runcloud-standard-4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,7 +13,7 @@ jobs:
       - run: node --check bridge/server.mjs
       - run: node --check bridge/host-agent.mjs
   web:
-    runs-on: ubuntu-latest
+    runs-on: runcloud-standard-4
     defaults:
       run:
         working-directory: web
@@ -26,7 +26,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run build
   e2e:
-    runs-on: ubuntu-latest
+    runs-on: runcloud-standard-4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
