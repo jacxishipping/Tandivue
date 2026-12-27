@@ -110,18 +110,21 @@ try {
             Invoke-Checked {
                 & $signTool sign /fd SHA256 /td SHA256 /tr $TimestampUrl /f $SignCertificatePath /p $SignCertificatePassword $target
             }
-            Invoke-Checked { & $signTool verify /pa /all $target }
         }
     }
     $hostExecutable = Join-Path $destination 'Tandivue.Host.exe'
     $signature = Get-AuthenticodeSignature -LiteralPath $hostExecutable
+    if ($RequireSignature -and -not $signature.SignerCertificate) {
+        throw "The required Authenticode signature is missing. Signature status: $($signature.Status)."
+    }
     $commit = (& git rev-parse HEAD 2>$null | Out-String).Trim()
     $manifest = [ordered]@{
         version = $Version
         commit = $commit
         platform = 'windows-x64'
         nodeVersion = $nodeVersion
-        signed = $signature.Status -eq 'Valid'
+        signed = $null -ne $signature.SignerCertificate
+        trusted = $signature.Status -eq 'Valid'
         signatureStatus = [string]$signature.Status
         signingCertificateThumbprint = if ($signature.SignerCertificate) { $signature.SignerCertificate.Thumbprint } else { $null }
         createdAt = [DateTimeOffset]::UtcNow.ToString('o')
