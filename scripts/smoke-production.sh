@@ -3,8 +3,12 @@
 set -euo pipefail
 
 WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
-STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+STREAM_DOMAIN="${STREAM_DOMAIN:-tandivue-edge.onrender.com}"
 METRICS_TOKEN="${METRICS_TOKEN:-}"
+web_origin="https://${WEB_DOMAIN#https://}"
+web_origin="${web_origin#http://}"
+stream_origin="https://${STREAM_DOMAIN#https://}"
+stream_origin="${stream_origin#http://}"
 
 check() {
   local name="$1" url="$2" extra="${3:-}"
@@ -22,17 +26,17 @@ check() {
   echo "OK"
 }
 
-check "web health" "https://${WEB_DOMAIN}/api/health"
+check "web health" "${web_origin%/}/api/health"
 echo -n "CHECK dashboard auth ... "
-dash=$(curl -sS -o /dev/null -w "%{http_code}" "https://${WEB_DOMAIN}/")
+dash=$(curl -sS -o /dev/null -w "%{http_code}" "${web_origin%/}/")
 if [ "$dash" != "401" ]; then
   echo "FAIL (HTTP $dash, expected 401)"
   exit 1
 fi
 echo "OK"
-check "gateway health" "https://${STREAM_DOMAIN}/health"
-check "gateway ready" "https://${STREAM_DOMAIN}/ready"
+check "gateway health" "${stream_origin%/}/health"
+check "gateway ready" "${stream_origin%/}/ready"
 if [ -n "$METRICS_TOKEN" ]; then
-  check "gateway metrics" "https://${STREAM_DOMAIN}/metrics" "Authorization: Bearer ${METRICS_TOKEN}"
+  check "gateway metrics" "${stream_origin%/}/metrics" "Authorization: Bearer ${METRICS_TOKEN}"
 fi
 echo "All smoke checks passed."

@@ -1,0 +1,38 @@
+services:
+  - type: web
+    name: tandivue-edge
+    runtime: node
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: node bridge/server.mjs
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    disk:
+      name: tandivue-data
+      mountPath: /var/data/tandivue
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: GATEWAY_ROLE
+        value: edge
+      - key: GATEWAY_BIND
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /var/data/tandivue
+      - key: WEB_ORIGIN
+        value: https://tandivue.jacxilabs.com
+      - key: PUBLIC_BRIDGE_URL
+        value: https://tandivue-edge.onrender.com
+      - key: PAIRING_SERVICE_KEY
+        sync: false
+      - key: AGENT_REGISTRATION_SECRET
+        sync: false
+      - key: GATEWAY_TENANT_ID
+        sync: false
+      - key: METRICS_TOKEN
+        sync: false
+      - key: TURN_URL
+        sync: false
+      - key: TURN_SHARED_SECRET
+        sync: false

@@ -17,7 +17,7 @@ $info.UseShellExecute = $false
 $info.EnvironmentVariables['TANDIVUE_ROOT'] = $Repo
 $info.EnvironmentVariables['TANDIVUE_CONFIG_HOME'] = $config
 $info.EnvironmentVariables['TANDIVUE_WEB_ORIGIN'] = 'https://tandivue.jacxilabs.com'
-$info.EnvironmentVariables['TANDIVUE_GATEWAY_URL'] = 'https://streaming.jacxilabs.com'
+$info.EnvironmentVariables['TANDIVUE_GATEWAY_URL'] = 'https://tandivue-edge.onrender.com'
 $app = [Diagnostics.Process]::Start($info)
 function Wait-Until([scriptblock]$Condition, [string]$Description, [int]$Seconds = 120) {
     $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -65,9 +65,9 @@ try {
     Wait-Until { try { $null = Field 'PairingCode'; $v = (Field 'PairingCode').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value; return $v.Length -ge 9 } catch { return $false } } 'pairing code' 30
     $pairing = (Field 'PairingCode').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value
     $body = @{ code = $pairing } | ConvertTo-Json -Compress
-    $resp = Invoke-RestMethod -Method Post -Uri 'https://streaming.jacxilabs.com/pair' -ContentType 'application/json' -Headers @{ Origin = 'https://tandivue.jacxilabs.com' } -Body $body
+    $resp = Invoke-RestMethod -Method Post -Uri 'https://tandivue-edge.onrender.com/pair' -ContentType 'application/json' -Headers @{ Origin = 'https://tandivue.jacxilabs.com' } -Body $body
     if ($resp.hostKey.Length -lt 32) { throw 'Invalid pair response' }
-    $hostResp = Invoke-RestMethod -Uri 'https://streaming.jacxilabs.com/host' -Headers @{ Authorization = "Bearer $($resp.hostKey)" }
+    $hostResp = Invoke-RestMethod -Uri 'https://tandivue-edge.onrender.com/host' -Headers @{ Authorization = "Bearer $($resp.hostKey)" }
     Write-Output "PASS pairing code=$pairing hostConnected=$($null -ne $hostResp.id)"
     if ($hostResp.id) { Write-Output "PASS active session id=$($hostResp.id)" }
     else { Write-Output 'PAIR_OK (session not started from dashboard yet; host may need Start from web)' }

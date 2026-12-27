@@ -32,7 +32,10 @@ if [ -d /opt/tandivue ]; then
 fi
 sudo rm -rf /opt/tandivue
 sudo mkdir -p /opt/tandivue
-sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue
+sudo rm -rf /opt/tandivue/staged
+sudo mkdir -p /opt/tandivue
+sudo cp -a /opt/tandivue-current/. /opt/tandivue/
+sudo rm -rf /opt/tandivue-current
 sudo chown -R ubuntu:ubuntu /opt/tandivue
 
 cd /opt/tandivue
@@ -164,12 +167,17 @@ echo
 systemctl is-active tandivue-web nginx
 
 WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
-STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
-bash /opt/tandivue/scripts/configure-ec2-gateway.sh
-curl -sf http://127.0.0.1:8090/health | head -c 240
-echo
-curl -sf http://127.0.0.1:8090/ready | head -c 240
-echo
+STREAM_DOMAIN="${STREAM_DOMAIN:-tandivue-edge.onrender.com}"
+if [ "${MANAGED_GATEWAY:-1}" = "1" ] || [ "${MANAGED_GATEWAY:-}" = "true" ]; then
+  sudo systemctl disable --now tandivue-gateway 2>/dev/null || true
+  echo "Using managed edge gateway: ${STREAM_DOMAIN}"
+else
+  bash /opt/tandivue/scripts/configure-ec2-gateway.sh
+  curl -sf http://127.0.0.1:8090/health | head -c 240
+  echo
+  curl -sf http://127.0.0.1:8090/ready | head -c 240
+  echo
+fi
 if [ "${INSTALL_MONITORING:-}" = "1" ] || [ "${INSTALL_MONITORING:-}" = "true" ]; then
   sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
 fi

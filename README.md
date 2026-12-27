@@ -67,7 +67,9 @@ Pushing a `v*` tag (for example `v0.1.0`) also runs `.github/workflows/release-w
 
 This publishes the self-contained .NET/Windows App SDK app, copies the gateway, installs its production dependencies, and bundles the build machine's Node executable with its license. Launch `dist/tandivue-windows-x64/Tandivue.Host.exe`; the host finds its gateway and Node runtime beside the executable. The script rejects unsupported Node versions before building and verifies that the compiled WinUI resource index is included. If the Node installation does not contain a sibling `LICENSE` file, supply the official license matching that exact Node version with `-NodeLicensePath C:\path\to\NODE-LICENSE.txt`. `release-manifest.json` records the version, source commit, Node runtime, and Authenticode status.
 
-To produce a signed portable release, pass `-SignCertificatePath C:\path\to\certificate.pfx -SignCertificatePassword ...` and optionally `-RequireSignature`. The same values can be supplied as `TANDIVUE_SIGNING_CERT_PATH` and `TANDIVUE_SIGNING_CERT_PASSWORD`. GitHub Releases signs automatically when `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` repository secrets contain a trusted code-signing certificate; without them, the release remains explicitly unsigned. A clean portable publish and native launch/normal-shutdown smoke test passed locally. First-run screen-relay setup still needs network access and Windows build prerequisites. MSIX installation, automatic tunnel provisioning, and a fully offline engine bundle remain separate distribution work.
+To produce a signed portable release, pass `-SignCertificatePath C:\path\to\certificate.pfx -SignCertificatePassword ...` and optionally `-RequireSignature`. Add `-Msix` to create `Tandivue-<version>-windows-x64.msix`; set `-MsixPublisher` or `TANDIVUE_MSIX_PUBLISHER` to the exact publisher subject of the production certificate. When omitted for signed builds, the script derives it from the certificate. GitHub Releases signs both formats when `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` are configured; without a certificate the portable artifact remains explicitly unsigned and the MSIX is not distributable.
+
+Release builds can pass `-BundleEnginePath` to include the prebuilt screen-relay Windows engine and all resolved MSYS2 runtime DLLs. The release workflow builds that engine once and bundles its GPL/source notices, so recipients do not need MSYS2, a C++ compiler, or first-run engine installation. Automatic tunnel provisioning remains separate infrastructure configuration.
 
 Closing during startup cancels the setup child process and then attempts to stop the app's unique named relay, including partially completed startup. Native gateway commands are serialized so polling cannot race permission changes. Startup failures remain visible after cleanup.
 
@@ -96,9 +98,9 @@ For **operations** (health checks, deploy/rollback, backups, alerting), see [doc
 | Host | Role | Points to |
 |------|------|-----------|
 | `tandivue.jacxilabs.com` | Next.js dashboard + viewer pages | EC2 (A record → instance public IP) |
-| `streaming.jacxilabs.com` | HTTPS/WSS gateway | Cloudflare Tunnel on the Windows PC → `http://127.0.0.1:8090` |
+| `tandivue-edge.onrender.com` | HTTPS/WSS edge gateway | Managed Render service |
 
-The **edge gateway** runs on the VPS (`GATEWAY_ROLE=edge`, systemd `tandivue-gateway`). The Windows app generates a **host key** each launch and opens `bridge/host-agent.mjs`, which registers that key over `wss://streaming.jacxilabs.com/_agent`. No Cloudflare tunnel on the PC is required for the default layout. Connection settings: web origin `https://tandivue.jacxilabs.com`, gateway `https://streaming.jacxilabs.com` (must differ). Use **Dashboard pairing** (`XXXX-XXXX` or **Open dashboard**) so the web app exchanges the code for the host key via `POST /pair`. Manual host key entry remains under Advanced on the dashboard.
+The **default edge gateway** is the managed Render service (`GATEWAY_ROLE=edge`). The Windows app generates a **host key** each launch and opens `bridge/host-agent.mjs`, which registers that key over `wss://tandivue-edge.onrender.com/_agent`. No Cloudflare tunnel on the PC is required. Connection settings: web origin `https://tandivue.jacxilabs.com`, gateway `https://tandivue-edge.onrender.com` (must differ). Use **Dashboard pairing** (`XXXX-XXXX` or **Open dashboard**) so the web app exchanges the code for the host key via `POST /pair`. Manual host key entry remains under Advanced on the dashboard. The EC2/nginx/Cloudflare scripts remain available for self-hosted deployments.
 
 ## Remote guests and Vercel
 
@@ -123,11 +125,13 @@ Host API mutations are serialized: ending a session during an asynchronous engin
 
 The web UI builds action controls with `@ui-sdk/core` primitives and `@ui-sdk/react/primitive` parts. UI SDK is a behavior library rather than a styled component kit; layouts, form inputs, and visual styling use semantic HTML and CSS. Root and web manifests pin dependency versions and include npm lockfiles; use `npm ci` for reproducible installs.
 
-Chrome and Edge with WebCodecs are the primary targets. Other browsers require H.264 WebCodecs support; unsupported browsers show a clear message. Firefox compatibility and an alternate decoder are not implemented. Clipboard, high-DPI interaction, Safari, and real hardware streaming require manual verification.
+Chrome and Edge with H.264 WebCodecs are the primary targets. Other browsers show an explicit compatibility message instead of silently entering a broken viewer. Firefox and Safari need an alternate Annex B H.264 decoder before they can be supported; the current WebCodecs protocol avoids transcoding latency and preserves input acknowledgements. Clipboard, high-DPI interaction, Safari/Firefox, and real hardware streaming require manual verification.
 
-## Optional cloud path
+## Managed cloud edge
 
-Cloud provisioning is not implemented. A Vercel Sandbox can run a Linux screen-relay desktop and this gateway, exposing the gateway through its HTTPS port endpoint. Supply sandbox credentials only server-side, retain gateway permissions, and terminate the sandbox when its session ends. Never put a Vercel API token in a viewer link. See [screen-relay](https://github.com/vercel-labs/screen-relay) for the version-matched Sandbox skill and image instructions.
+The repository includes [render.yaml](render.yaml) for provisioning the persistent Tandivue edge gateway on Render. It uses Render's injected `PORT`, keeps session history on a persistent disk, exposes `/health`, and requires pairing/enrollment secrets to be entered in the Render dashboard. The desktop capture engine remains on the Windows host; the edge service proxies authenticated browser and host connections.
+
+Automatic Linux desktop sandbox provisioning remains intentionally external to the production trust boundary. A Vercel Sandbox can run a Linux screen-relay desktop for development, but its API token must stay server-side and the sandbox must be terminated after use.
 
 ## Validation
 

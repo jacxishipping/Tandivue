@@ -29,7 +29,7 @@ public sealed partial class MainWindow : Window
     Task<string>? bridgeOutput, bridgeError;
     readonly string settingsPath = System.IO.Path.Combine(Environment.GetEnvironmentVariable("TANDIVUE_CONFIG_HOME") ?? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Tandivue"), "connection.json");
     bool ownsEngine, closing, updating, startingUp;
-    string share = "", hostAdmissionToken = "", activeEndpoint = "https://streaming.jacxilabs.com", dashboardPairing = "";
+    string share = "", hostAdmissionToken = "", activeEndpoint = "https://tandivue-edge.onrender.com", dashboardPairing = "";
     int guestCount, lobbyCount;
     sealed record LobbyGuestItem(string Id, string Name);
 

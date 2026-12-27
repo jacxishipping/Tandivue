@@ -50,6 +50,16 @@ jobs:
           $nodeExe = Get-NodeExecutable
           dotnet run --project tests/native/NativeChecks.csproj -c Release -- "$nodeExe"
 
+      - name: Build offline screen-relay engine
+        id: engine
+        shell: pwsh
+        run: |
+          $result = node node_modules/screen-relay/dist/cli/relay.mjs install --backend windows --yes --json | ConvertFrom-Json
+          if (-not $result.install.engine -or -not (Test-Path -LiteralPath $result.install.engine -PathType Leaf)) {
+            throw 'screen-relay did not produce a Windows engine.'
+          }
+          "path=$($result.install.engine)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - name: Build portable Windows x64 release archive
         shell: pwsh
         env:
@@ -64,12 +74,14 @@ jobs:
           $arguments = @{
             Version = "${{ steps.meta.outputs.version }}"
             Zip = $true
+            Msix = $true
           }
           if ($certPath) {
             $arguments.SignCertificatePath = $certPath
             $arguments.SignCertificatePassword = $env:TANDIVUE_SIGNING_CERT_PASSWORD
             $arguments.RequireSignature = $true
           }
+          $arguments.BundleEnginePath = "${{ steps.engine.outputs.path }}"
           ./scripts/publish-windows.ps1 @arguments
 
       - name: Publish GitHub Release
@@ -81,29 +93,31 @@ jobs:
           $version = "${{ steps.meta.outputs.version }}"
           $zip = "dist/Tandivue-$version-windows-x64.zip"
           $sha = "$zip.sha256"
+          $msix = "dist/Tandivue-$version-windows-x64.msix"
           $notes = @(
             "## Tandivue Windows 11 Host ($tag)"
             ""
-            "Self-contained portable Windows x64 build for [https://tandivue.jacxilabs.com](https://tandivue.jacxilabs.com) with cloud gateway [https://streaming.jacxilabs.com](https://streaming.jacxilabs.com)."
+            "Self-contained portable Windows x64 build for [https://tandivue.jacxilabs.com](https://tandivue.jacxilabs.com) with cloud gateway [https://tandivue-edge.onrender.com](https://tandivue-edge.onrender.com)."
             ""
             "### Quick Start"
             "1. Extract ``Tandivue-$version-windows-x64.zip`` to a folder."
             "2. Run ``Tandivue.Host.exe`` from your signed-in Windows desktop."
-            "3. Confirm **Connection settings**: web ``https://tandivue.jacxilabs.com``, gateway ``https://streaming.jacxilabs.com``."
+            "3. Confirm **Connection settings**: web ``https://tandivue.jacxilabs.com``, gateway ``https://tandivue-edge.onrender.com``."
             "4. Click **Start sharing** (first-run engine setup may take several minutes)."
             "5. Use **Dashboard pairing** or **Open dashboard** to connect the web app; share links work for remote guests."
             ""
             "### Notes"
             "- Authenticode signing status is recorded in ``release-manifest.json`` inside the archive."
-            "- Includes bundled Node.js runtime and license (``NODE-LICENSE.txt``)."
+            "- Includes an MSIX package plus the portable ZIP with bundled Node.js runtime and license (``NODE-LICENSE.txt``)."
+            "- Includes a prebuilt screen-relay Windows engine and required runtime libraries; first-run MSYS2 setup is not required."
             "- Verify integrity with ``Tandivue-$version-windows-x64.zip.sha256``."
           ) -join "`n"
           $notesFile = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           $notes | Set-Content -LiteralPath $notesFile -Encoding utf8
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip $sha --clobber
+            gh release upload $tag $zip $sha $msix --clobber
             gh release edit $tag --notes-file $notesFile
           } else {
-            gh release create $tag $zip $sha --title "Tandivue $tag (Windows x64)" --notes-file $notesFile
+            gh release create $tag $zip $sha $msix --title "Tandivue $tag (Windows x64)" --notes-file $notesFile
           }

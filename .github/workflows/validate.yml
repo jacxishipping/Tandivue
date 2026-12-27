@@ -99,7 +99,7 @@ jobs:
       - shell: pwsh
         name: Portable publish includes cloud gateway bridge
         run: |
-          ./scripts/publish-windows.ps1 -Version 0.0.0-ci
+          ./scripts/publish-windows.ps1 -Version 0.0.0-ci -Msix
           $required = @('host-agent.mjs','agent-wire.mjs','pairing.mjs')
           foreach ($file in $required) {
             if (-not (Test-Path -LiteralPath "dist/tandivue-windows-x64/bridge/$file")) { throw "Missing bridge/$file in portable publish." }
@@ -108,3 +108,4 @@ jobs:
           if ($manifest.version -ne '0.0.0-ci') { throw "Unexpected release manifest version: $($manifest.version)" }
           if ($manifest.platform -ne 'windows-x64') { throw "Unexpected release platform: $($manifest.platform)" }
           if ($manifest.commit -notmatch '^[0-9a-f]{40}$') { throw 'Release manifest is missing the source commit.' }
+          if (-not (Test-Path -LiteralPath 'dist/Tandivue-0.0.0-ci-windows-x64.msix' -PathType Leaf)) { throw 'MSIX package is missing.' }

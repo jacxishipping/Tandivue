@@ -107,7 +107,7 @@ Forwards `tandivue-gateway` and `tandivue-web` journal lines (including Tier 1 `
 
 Both units use `Restart=on-failure` with `RestartSec=5`. Gateway drain on SIGTERM closes sessions (`gateway.close()`).
 
-For zero-downtime you need a second instance + load balancer — not required for single-tenant pilot.
+Zero-downtime is intentionally not enabled: live host-agent connections, WebSocket peers, RTC rooms, and the controller lease are process-local. A second Render/EC2 instance would split state and break sessions. Move those states to Redis/Postgres plus sticky WebSocket routing before adding a load balancer.
 
 ## Capacity notes
 

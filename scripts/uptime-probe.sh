@@ -6,7 +6,10 @@ ENV_FILE="${ENV_FILE:-/etc/tandivue/alert.env}"
 [ -f "$ENV_FILE" ] && set -a && . "$ENV_FILE" && set +a
 
 WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
-STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+STREAM_DOMAIN="${STREAM_DOMAIN:-tandivue-edge.onrender.com}"
+STREAM_DOMAIN="${STREAM_DOMAIN#https://}"
+STREAM_DOMAIN="${STREAM_DOMAIN#http://}"
+STREAM_DOMAIN="${STREAM_DOMAIN%%/*}"
 ALERT_WEBHOOK_URL="${ALERT_WEBHOOK_URL:-}"
 ALERT_WEBHOOK_TOKEN="${ALERT_WEBHOOK_TOKEN:-}"
 
@@ -17,7 +20,11 @@ probe() {
   local name="$1" url="$2" resolve="$3"
   local code body status
   set +e
-  code=$(curl -sS -m 25 --resolve "$resolve" -o /tmp/tandivue-probe.json -w "%{http_code}" "$url")
+  if [ -n "$resolve" ]; then
+    code=$(curl -sS -m 25 --resolve "$resolve" -o /tmp/tandivue-probe.json -w "%{http_code}" "$url")
+  else
+    code=$(curl -sS -m 25 -o /tmp/tandivue-probe.json -w "%{http_code}" "$url")
+  fi
   status=$?
   set -e
   if [ "$status" -ne 0 ] || [ "$code" != "200" ]; then
@@ -28,7 +35,7 @@ probe() {
 }
 
 probe "web" "https://${WEB_DOMAIN}/api/health" "${WEB_DOMAIN}:443:127.0.0.1"
-probe "gateway" "https://${STREAM_DOMAIN}/health" "${STREAM_DOMAIN}:443:127.0.0.1"
+probe "gateway" "https://${STREAM_DOMAIN}/health" ""
 
 if command -v systemctl >/dev/null 2>&1; then
   for unit in tandivue-web tandivue-gateway nginx; do

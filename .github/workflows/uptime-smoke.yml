@@ -18,5 +18,5 @@ jobs:
       - name: External health checks
         run: |
           export WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
-          export STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+          export STREAM_DOMAIN="${STREAM_DOMAIN:-tandivue-edge.onrender.com}"
           bash ./scripts/smoke-production.sh

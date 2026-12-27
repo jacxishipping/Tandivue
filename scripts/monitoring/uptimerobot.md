@@ -5,7 +5,7 @@ Create two **HTTPS** monitors in [UptimeRobot](https://uptimerobot.com):
 | Friendly name | URL | Interval |
 |---------------|-----|----------|
 | Tandivue Web | `https://tandivue.jacxilabs.com/api/health` | 2 minutes |
-| Tandivue Gateway | `https://streaming.jacxilabs.com/health` | 2 minutes |
+| Tandivue Gateway | `https://tandivue-edge.onrender.com/health` | 2 minutes |
 
 Settings for both:
 

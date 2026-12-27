@@ -7,6 +7,10 @@ on:
         description: Run install-ec2-monitoring.sh after deploy
         type: boolean
         default: true
+      managed_gateway:
+        description: Use the configured managed gateway instead of an EC2-hosted edge
+        type: boolean
+        default: true
 
 concurrency:
   group: deploy-ec2
@@ -40,19 +44,17 @@ jobs:
           EC2_USER: ${{ secrets.EC2_USER }}
           EC2_SSH_KEY: ${{ secrets.EC2_SSH_KEY }}
           INSTALL_MONITORING: ${{ inputs.install_monitoring }}
+          MANAGED_GATEWAY: ${{ inputs.managed_gateway }}
         run: |
           set -euo pipefail
           ssh -i ~/.ssh/ec2_key -o StrictHostKeyChecking=accept-new "${EC2_USER}@${EC2_HOST}" \
-            "INSTALL_MONITORING=${INSTALL_MONITORING}" bash -s <<'REMOTE'
+            "INSTALL_MONITORING=${INSTALL_MONITORING} MANAGED_GATEWAY=${MANAGED_GATEWAY}" bash -s <<'REMOTE'
           set -euo pipefail
-          if [ -x /opt/tandivue/scripts/deploy-ec2-remote.sh ]; then
-            sudo bash /opt/tandivue/scripts/deploy-ec2-remote.sh
-          else
-            sudo mkdir -p /opt/tandivue
-            sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue
-            sudo chown -R ubuntu:ubuntu /opt/tandivue
-            sudo bash /opt/tandivue/scripts/deploy-ec2-remote.sh
-          fi
+          sudo rm -rf /opt/tandivue-current
+          sudo mkdir -p /opt/tandivue-current
+          sudo tar xzf /tmp/tandivue-deploy.tgz -C /opt/tandivue-current
+          sudo chown -R ubuntu:ubuntu /opt/tandivue-current
+          sudo env MANAGED_GATEWAY="${MANAGED_GATEWAY:-1}" INSTALL_MONITORING="${INSTALL_MONITORING:-true}" bash /opt/tandivue-current/scripts/deploy-ec2-remote.sh
           if [ "${INSTALL_MONITORING:-true}" = "true" ]; then
             sudo bash /opt/tandivue/scripts/install-ec2-monitoring.sh /opt/tandivue
           fi
@@ -65,5 +67,5 @@ jobs:
           METRICS_TOKEN: ${{ secrets.METRICS_TOKEN }}
         run: |
           export WEB_DOMAIN="${WEB_DOMAIN:-tandivue.jacxilabs.com}"
-          export STREAM_DOMAIN="${STREAM_DOMAIN:-streaming.jacxilabs.com}"
+          export STREAM_DOMAIN="${STREAM_DOMAIN:-tandivue-edge.onrender.com}"
           bash ./scripts/smoke-production.sh

@@ -194,14 +194,14 @@
                                     x:Name="PairingLocalHint"
                                     Style="{StaticResource HintTextStyle}"
                                     Foreground="{StaticResource TandivueAccentBrush}"
-                                    Text="Dashboard pairing needs Public gateway URL https://streaming.jacxilabs.com (not localhost)."
+                                    Text="Dashboard pairing needs Public gateway URL https://tandivue-edge.onrender.com (not localhost)."
                                     Visibility="Collapsed" />
                                 <TextBox
                                     x:Name="PublicEndpoint"
                                     AutomationProperties.AutomationId="PublicEndpoint"
                                     Header="Public gateway URL (HTTPS tunnel to this PC, not the website)"
-                                    PlaceholderText="https://streaming.jacxilabs.com"
-                                    Text="https://streaming.jacxilabs.com" />
+                                    PlaceholderText="https://tandivue-edge.onrender.com"
+                                    Text="https://tandivue-edge.onrender.com" />
                                 <TextBox
                                     x:Name="ProjectPath"
                                     AutomationProperties.AutomationId="ProjectPath"

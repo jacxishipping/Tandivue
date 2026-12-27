@@ -30,6 +30,7 @@ Browser (Guest)
 > **Alternative layouts:**
 > - **Local PC gateway + Cloudflare Tunnel:** Run the gateway locally on Windows and expose `http://127.0.0.1:8090` via `cloudflared` (see `config/cloudflared-streaming.example.yml` and `scripts/cloudflared-streaming.ps1`).
 > - **Vercel web hosting:** Deploy `web/` with **Root Directory = `web`** and **Include source files outside of the Root Directory in the Build Step** enabled (required because `web/` imports `bridge/origin.mjs`). The gateway must remain on a persistent host—Vercel Functions do not proxy persistent WebSocket streams.
+> - **Current managed edge:** The production client defaults to `https://tandivue-edge.onrender.com`. Keep the EC2, nginx, and Cloudflare instructions when self-hosting the edge.
 
 ---
 
@@ -190,8 +191,8 @@ Pushing a `v*` semver tag (e.g. `v0.1.0`) or dispatching `.github/workflows/rele
 Output is written to `dist/tandivue-windows-x64/` and `dist/Tandivue-0.1.0-windows-x64.zip` (+ `.sha256`), bundling the self-contained .NET 8 WinUI 3 binary, gateway/agent scripts, production `node_modules`, and Node.js runtime + `NODE-LICENSE.txt`.
 
 ### Current Windows Release Caveats
-- **Signing requires credentials:** `publish-windows.ps1` supports a trusted PFX certificate and timestamped Authenticode signing. GitHub Releases signs automatically when `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` are configured; otherwise the generated manifest records an unsigned artifact. MSIX packaging is not implemented.
-- **First-run engine setup:** Initial `screen-relay` setup requires network access (and potentially MSYS2/winget prerequisites) on the Windows host and runs in the signed-in user's interactive desktop session (not as a Windows service or headless SSH session).
+- **Signing requires credentials:** `publish-windows.ps1` supports a trusted PFX certificate and timestamped Authenticode signing for portable executables and MSIX. GitHub Releases signs automatically when `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` are configured. The MSIX publisher must exactly match the certificate subject; the script derives it when `-MsixPublisher` is omitted.
+- **Engine bundle:** GitHub release artifacts contain the prebuilt Windows `screen-relay` engine and its runtime DLLs, avoiding first-run compiler/MSYS2 setup. Development builds run the installer if no bundled engine is present. Capture still requires an interactive signed-in Windows desktop.
 - **Single host per machine:** Ports `8080` and `8090` must be free; multiple simultaneous native hosts on one PC are unsupported.
 
 ---
@@ -277,7 +278,7 @@ sudo bash /opt/tandivue/scripts/install-journal-siem.sh /opt/tandivue
 - **Exclusive control & clipboard:** Only one guest may hold remote control at a time; view-only sockets forward ACK frames only. Clipboard sync is explicit and controller-only; text is capped at **64 KiB** and PNG images at **2 MiB** by default.
 - **Browser recording:** Local and cloud WebM recording composite the shared screen, annotations, and active call audio. Local in-memory recording is capped at **512 MiB** when the File System Access API is unavailable.
 - **Browser support:** Primary targets are Chrome and Edge with H.264 WebCodecs support.
-- **Scaling:** A single edge gateway process holds all active sessions; scale vertically first. Zero-downtime deploys require multi-instance load balancing (not included in the single-VPS setup).
+- **Scaling:** A single edge gateway process holds live host-agent/WebSocket state and is deliberately configured as one active Render service. Preserve session affinity and never add replicas until live sessions, agent routing, RTC rooms, and recording state are moved to a shared coordination store. Persistent history/blob data already use disk/SQLite.
 
 ---
 

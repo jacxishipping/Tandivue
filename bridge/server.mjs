@@ -773,7 +773,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
  const gateway=await createGateway();
  gateway.server.on('error',error=>{console.error(error.message);process.exitCode=1;});
  const bind=process.env.GATEWAY_BIND||(edge?'0.0.0.0':'127.0.0.1');
- const port=Number(process.env.GATEWAY_PORT||8090);
+ const port=Number(process.env.GATEWAY_PORT||process.env.PORT||8090);
  gateway.server.listen(port,bind,()=>console.log(`Tandivue gateway ready on ${bind}:${port}${edge?' (edge)':''}`));
  for(const signal of ['SIGTERM','SIGINT'])process.once(signal,async()=>{await gateway.close();process.exit();});
 }
