@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   release-windows:
-    runs-on: windows-latest
+    runs-on: ${{ vars.CI_RUNNER == 'groundbox' && 'groundbox-windows-2vcpu' || 'windows-latest' }}
     steps:
       - uses: actions/checkout@v4
 
