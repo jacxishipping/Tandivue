@@ -27,11 +27,13 @@ public sealed partial class ViewerWindow : Window
     }
 
     public string CurrentUrl { get; private set; } = "";
+    public string BrowserUrl { get; private set; } = "";
 
-    public void Navigate(string url)
+    public void Navigate(string url, string? browserUrl = null)
     {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)) return;
         CurrentUrl = url;
+        BrowserUrl = browserUrl ?? url;
         trustedOrigin = uri.GetLeftPart(UriPartial.Authority);
         ViewerHost.Text = trustedOrigin;
         OpenInBrowser.IsEnabled = true;
@@ -50,6 +52,7 @@ public sealed partial class ViewerWindow : Window
     {
         pendingUrl = null;
         CurrentUrl = "";
+        BrowserUrl = "";
         trustedOrigin = "";
         ViewerHost.Text = "";
         OpenInBrowser.IsEnabled = false;
@@ -186,8 +189,8 @@ public sealed partial class ViewerWindow : Window
 
     void OpenInBrowser_Click(object sender, RoutedEventArgs e)
     {
-        if (CurrentUrl.Length == 0) return;
-        Process.Start(new ProcessStartInfo(CurrentUrl) { UseShellExecute = true });
+        if (BrowserUrl.Length == 0) return;
+        Process.Start(new ProcessStartInfo(BrowserUrl) { UseShellExecute = true });
     }
 
     void ShowError(Exception ex)

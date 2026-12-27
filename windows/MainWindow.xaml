@@ -255,7 +255,7 @@
                     <Border Style="{StaticResource TandivueCardStyle}">
                         <StackPanel Spacing="14">
                             <TextBlock Style="{StaticResource SectionTitleStyle}" Text="Invite link" />
-                            <TextBlock Style="{StaticResource HintTextStyle}" Text="Only people with this link can join. Open the viewer in this app, or copy the link for another device." />
+                            <TextBlock Style="{StaticResource HintTextStyle}" Text="Only people with this link can join. Open the session tools or join a call in this app, or copy the link for another device." />
                             <TextBox
                                 x:Name="Link"
                                 AutomationProperties.AutomationId="Link"
@@ -275,7 +275,13 @@
                                         x:Name="OpenViewer"
                                         AutomationProperties.AutomationId="OpenViewer"
                                         Click="Open_Click"
-                                        Content="Open viewer"
+                                        Content="Session tools"
+                                        IsEnabled="False" />
+                                    <Button
+                                        x:Name="JoinCall"
+                                        AutomationProperties.AutomationId="JoinCall"
+                                        Click="JoinCall_Click"
+                                        Content="Join call"
                                         IsEnabled="False" />
                                 </StackPanel>
                                 <Button

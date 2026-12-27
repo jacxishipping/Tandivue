@@ -12,9 +12,26 @@ internal sealed record RelayResult(int ExitCode, string StandardOutput, string S
 internal sealed record EngineConnection(string Url, string Token);
 internal sealed record ConnectionSettings(string WebOrigin, string PublicEndpoint, string ProjectPath, string? OutputDevice = null);
 internal sealed record CaptureDisplay(string? DeviceName, string Label);
-
 internal static class HostStartup
 {
+    public static string HostViewerLink(string shareLink, string hostAdmissionToken, bool joinCall = false)
+    {
+        if (string.IsNullOrWhiteSpace(shareLink)) return "";
+        if (!Uri.TryCreate(shareLink, UriKind.Absolute, out var uri) || string.IsNullOrEmpty(uri.Fragment))
+            throw new InvalidOperationException("The session share link is incomplete.");
+        if (string.IsNullOrWhiteSpace(hostAdmissionToken))
+            throw new InvalidOperationException("The host session admission is not ready.");
+
+        var fragment = uri.Fragment.TrimStart('#');
+        var parameters = new[] {
+            $"hostAdmission={Uri.EscapeDataString(hostAdmissionToken)}",
+            joinCall ? "call=1" : ""
+        }.Where(value => value.Length > 0);
+        var hostFragment = fragment.Length > 0
+            ? $"{fragment}&{string.Join("&", parameters)}"
+            : string.Join("&", parameters);
+        return $"{uri.GetLeftPart(UriPartial.Path)}#{hostFragment}";
+    }
     const int DisplayDeviceAttachedToDesktop = 0x1;
     const int DisplayDevicePrimaryDevice = 0x4;
 

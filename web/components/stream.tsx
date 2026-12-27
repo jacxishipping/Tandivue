@@ -13,8 +13,8 @@ import {Button} from './ui';import {Progress,ProgressIndicator,ProgressLabel,Pro
 type ViewMode='fit'|'fill'|'actual';
 type StreamStats={width:number;height:number;fps:number;bitrate:number;quietMs:number|null};
 type Hotkey='fullscreen'|'exit-fullscreen'|'control';
-type Props={endpoint:string;token:string;id:string;admissionToken?:string;cloudRecordingEnabled?:boolean;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
-export function Stream({endpoint,token,id,admissionToken,cloudRecordingEnabled=false,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
+type Props={endpoint:string;token:string;id:string;admissionToken?:string;autoJoinCall?:boolean;cloudRecordingEnabled?:boolean;control?:boolean;hotkeys?:boolean;onControlState?:(active:boolean)=>void;onControlEnded?:(message:string)=>void;onStats?:(stats:StreamStats)=>void;onHotkey?:(action:Hotkey)=>void};
+export function Stream({endpoint,token,id,admissionToken,autoJoinCall=false,cloudRecordingEnabled=false,control=false,hotkeys=false,onControlState,onControlEnded,onStats,onHotkey}:Props){
  const canvas=useRef<HTMLCanvasElement>(null),socket=useRef<WebSocket|null>(null);
  const activeRecorder=useRef<ActiveCompositeRecorder|null>(null),recordingUrl=useRef<string|null>(null),annotationsRef=useRef<AnnotationStroke[]>([]);
  const generation=useRef(0),credential=useRef('');
@@ -27,6 +27,13 @@ export function Stream({endpoint,token,id,admissionToken,cloudRecordingEnabled=f
   onNotice:(msg,isError)=>{if(isError)toaster.error(msg);else toaster.success(msg);},
   onAudioStreamsChange:streams=>{callAudioStreams.current=streams;}
  });
+ const autoJoinCallRef=useRef('');
+ useEffect(()=>{
+  const key=`${endpoint}|${id}|${admissionToken||''}`;
+  if(!autoJoinCall||autoJoinCallRef.current===key)return;
+  autoJoinCallRef.current=key;
+  void call.join();
+ },[autoJoinCall,endpoint,id,admissionToken,call.join]);
  useEffect(()=>{setChatOpen(false);setFilesOpen(false);setDrawing(false);},[endpoint,token,id]);
  useEffect(()=>{
   setRecordingSupported(typeof MediaRecorder!=='undefined'&&typeof HTMLCanvasElement!=='undefined'&&typeof HTMLCanvasElement.prototype.captureStream==='function');

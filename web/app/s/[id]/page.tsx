@@ -19,7 +19,7 @@ type LobbyState =
 
 export default function Viewer({params}:{params:Promise<{id:string}>}){
  const {id}=use(params);
- const [connection,setConnection]=useState<{endpoint:string;token:string}|null>(null);
+ const [connection,setConnection]=useState<{endpoint:string;token:string;hostAdmissionToken?:string;autoJoinCall?:boolean}|null>(null);
  const [lobby,setLobby]=useState<LobbyState>({phase:'checking'});
  const [guestName,setGuestName]=useState('Guest');
  const [attempt,setAttempt]=useState(0);
@@ -36,13 +36,17 @@ export default function Viewer({params}:{params:Promise<{id:string}>}){
 
  useEffect(()=>{
   const p=new URLSearchParams(location.hash.slice(1));
-  const endpoint=p.get('endpoint'),token=p.get('token');
-  if(endpoint&&token){try{setConnection({endpoint:configuredOrigin(endpoint),token});}catch(error){toaster.error((error as Error).message);}}
+  const endpoint=p.get('endpoint'),token=p.get('token'),hostAdmissionToken=p.get('hostAdmission');
+  if(endpoint&&token){try{setConnection({endpoint:configuredOrigin(endpoint),token,hostAdmissionToken:hostAdmissionToken||undefined,autoJoinCall:p.get('call')==='1'});}catch(error){toaster.error((error as Error).message);}}
  },[toaster]);
 
  useEffect(()=>{
   if(!connection)return;
   let cancelled=false;
+  if(connection.hostAdmissionToken){
+   setLobby({phase:'admitted',admissionToken:connection.hostAdmissionToken});
+   return;
+  }
   const currentName=sanitizeParticipantName(readParticipantName(window.sessionStorage,guestName))||'Guest';
   setLobby({phase:'checking'});
   (async()=>{
@@ -131,7 +135,7 @@ export default function Viewer({params}:{params:Promise<{id:string}>}){
   {!connection?(
    <div className="empty"><h1>This link is incomplete</h1><p>Ask the host for the full share link, including its private fragment.</p></div>
   ):admitted?(
-   <Stream {...connection} id={id} admissionToken={lobby.admissionToken} control={control} hotkeys onControlState={handleControlState} onControlEnded={release} onHotkey={action=>{if(action==='fullscreen')toggleFullscreen();if(action==='exit-fullscreen'&&document.fullscreenElement)void document.exitFullscreen();if(action==='control')setControl(value=>!value);}}/>
+   <Stream endpoint={connection.endpoint} token={connection.token} id={id} admissionToken={lobby.admissionToken} autoJoinCall={connection.autoJoinCall} control={control} hotkeys onControlState={handleControlState} onControlEnded={release} onHotkey={action=>{if(action==='fullscreen')toggleFullscreen();if(action==='exit-fullscreen'&&document.fullscreenElement)void document.exitFullscreen();if(action==='control')setControl(value=>!value);}}/>
   ):lobby.phase==='checking'?(
    <div className="lobby-card">
     <Progress><ProgressLabel>Checking session access…</ProgressLabel><ProgressTrack className="stream-progress"><ProgressIndicator/></ProgressTrack></Progress>

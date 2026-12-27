@@ -25,6 +25,12 @@ foreach (var origin in new[] { "invalid", "http://remote.example", "https://user
 Reject(() => HostStartup.RequireSeparateGateway("https://tandivue.vercel.app", "https://tandivue.vercel.app"), "reject gateway matching the website");
 HostStartup.RequireSeparateGateway("https://tandivue.vercel.app", "https://tunnel.example");
 Check(true, "accept distinct gateway");
+var publicShare = "https://tandivue.example/s/session-1#endpoint=https%3A%2F%2Fstreaming.example&token=share-token";
+var hostViewer = HostStartup.HostViewerLink(publicShare, "host-admission", true);
+Check(hostViewer.StartsWith(publicShare + "&hostAdmission=", StringComparison.Ordinal), "append host admission without changing the share fragment");
+Check(hostViewer.EndsWith("&call=1", StringComparison.Ordinal), "request call auto-join in host viewer");
+Check(!publicShare.Contains("hostAdmission", StringComparison.Ordinal), "keep host admission out of the public share link");
+Reject(() => HostStartup.HostViewerLink("https://tandivue.example/s/session-1", "host-admission"), "reject incomplete host viewer link");
 var token = new string('a', 64);
 string Session(object session) => JsonSerializer.Serialize(new { session });
 var valid = new { name = "test", running = true, state = "ready", localUrl = "http://127.0.0.1:8080", token, capabilities = new { backend = "windows" } };
