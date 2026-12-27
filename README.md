@@ -1,5 +1,9 @@
 # Tandivue
 
+## Code signing policy
+
+Tandivue's release signing controls, maintainer roles, and privacy statement are documented in [CODE_SIGNING_POLICY.md](CODE_SIGNING_POLICY.md). See [PRIVACY.md](PRIVACY.md) for the project's privacy policy.
+
 Next.js 16 web dashboard and H.264 browser viewer, a local session gateway, and a C# WinUI 3 Windows 11 host. Local verification on December 27, 2026 covers 95 gateway/transport/browser-client tests, 9 Playwright E2E tests, 61 native startup/display checks, strict TypeScript 7 checking, a Next.js production build, and a self-contained Windows release package with checksum and release manifest. Real desktop capture and cross-machine HTTPS streaming still require the manual checks below.
 
 ## Name and domain
