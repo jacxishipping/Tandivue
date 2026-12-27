@@ -54,6 +54,9 @@ jobs:
         id: engine
         shell: pwsh
         run: |
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          icacls.exe 'C:\msys64' /inheritance:r /grant:r '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' "*${sid}:(OI)(CI)F" '*S-1-5-32-545:(OI)(CI)RX'
+          if ($LASTEXITCODE -ne 0) { throw 'Could not secure the MSYS2 installation ACL.' }
           $result = node node_modules/screen-relay/dist/cli/relay.mjs install --backend windows --yes --json | ConvertFrom-Json
           if (-not $result.install.engine -or -not (Test-Path -LiteralPath $result.install.engine -PathType Leaf)) {
             throw 'screen-relay did not produce a Windows engine.'
