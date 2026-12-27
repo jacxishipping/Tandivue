@@ -96,7 +96,7 @@ Template: `scripts/web.env.example`
 | `PAIRING_SERVICE_KEY` | Yes | Must match `/etc/tandivue/gateway.env`. |
 | `BUILD_SHA` | Optional | Exposed by `GET /api/health` for deploy verification. |
 
-> `web/middleware.ts` protects `/` and `/api/pair`. The viewer route `/s/*` and `/api/health` remain publicly accessible so guests with a capability link can join and monitors can probe health.
+> `web/proxy.ts` protects `/` and `/api/pair`. The viewer route `/s/*` and `/api/health` remain publicly accessible so guests with a capability link can join and monitors can probe health.
 
 ### 3.3 Managed Windows Hosts (Machine / MDM Environment)
 Configure on host PCs running `Tandivue.Host.exe` (restart app after changing):
@@ -190,7 +190,7 @@ Pushing a `v*` semver tag (e.g. `v0.1.0`) or dispatching `.github/workflows/rele
 Output is written to `dist/tandivue-windows-x64/` and `dist/Tandivue-0.1.0-windows-x64.zip` (+ `.sha256`), bundling the self-contained .NET 8 WinUI 3 binary, gateway/agent scripts, production `node_modules`, and Node.js runtime + `NODE-LICENSE.txt`.
 
 ### Current Windows Release Caveats
-- **Unsigned portable build:** Code signing for `Tandivue.Host.exe` and MSIX packaging are not yet implemented.
+- **Signing requires credentials:** `publish-windows.ps1` supports a trusted PFX certificate and timestamped Authenticode signing. GitHub Releases signs automatically when `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` are configured; otherwise the generated manifest records an unsigned artifact. MSIX packaging is not implemented.
 - **First-run engine setup:** Initial `screen-relay` setup requires network access (and potentially MSYS2/winget prerequisites) on the Windows host and runs in the signed-in user's interactive desktop session (not as a Windows service or headless SSH session).
 - **Single host per machine:** Ports `8080` and `8090` must be free; multiple simultaneous native hosts on one PC are unsupported.
 
@@ -265,7 +265,7 @@ sudo bash /opt/tandivue/scripts/install-journal-siem.sh /opt/tandivue
 ## 7. Security Baseline & Operational Limits
 
 ### Security Controls
-- **Identity before pairing:** Dashboard (`/`) and `/api/pair` require authentication via `web/middleware.ts` (and Nginx Basic Auth when `DASHBOARD_AUTH_USER`/`PASSWORD` are configured).
+- **Identity before pairing:** Dashboard (`/`) and `/api/pair` require authentication via `web/proxy.ts` (and Nginx Basic Auth when `DASHBOARD_AUTH_USER`/`PASSWORD` are configured).
 - **Single-use pairing codes:** Edge gateway deletes pairing entries immediately on redemption and requires `X-Pairing-Service-Key` from the web BFF; Nginx rate-limits `/pair` to `12r/m` (`burst=4`).
 - **Host enrollment & sharding:** `/_agent` WebSocket upgrades require `AGENT_REGISTRATION_SECRET` and optional `GATEWAY_TENANT_ID`.
 - **Capability URLs for guests:** Viewer tokens are 256-bit secrets passed in URL fragments (`#token`) and WebSocket subprotocols (never query strings), keeping tokens out of HTTP referrers and access logs.
@@ -275,7 +275,7 @@ sudo bash /opt/tandivue/scripts/install-journal-siem.sh /opt/tandivue
 ### Runtime & Capacity Limits
 - **In-memory state:** All sessions, tokens, chat, and annotations live strictly in gateway RAM. Sessions expire after **1 hour** or **15 minutes** without active streams; restarting the gateway invalidates all links.
 - **Exclusive control & clipboard:** Only one guest may hold remote control at a time; view-only sockets forward ACK frames only. Clipboard sync is explicit and controller-only; text is capped at **64 KiB** and PNG images at **2 MiB** by default.
-- **Browser recording:** Processed client-side in WebM (video only, no audio/chat/annotations) with a **512 MiB** in-memory cap.
+- **Browser recording:** Local and cloud WebM recording composite the shared screen, annotations, and active call audio. Local in-memory recording is capped at **512 MiB** when the File System Access API is unavailable.
 - **Browser support:** Primary targets are Chrome and Edge with H.264 WebCodecs support.
 - **Scaling:** A single edge gateway process holds all active sessions; scale vertically first. Zero-downtime deploys require multi-instance load balancing (not included in the single-VPS setup).
 

@@ -104,3 +104,7 @@ jobs:
           foreach ($file in $required) {
             if (-not (Test-Path -LiteralPath "dist/tandivue-windows-x64/bridge/$file")) { throw "Missing bridge/$file in portable publish." }
           }
+          $manifest = Get-Content -LiteralPath 'dist/tandivue-windows-x64/release-manifest.json' -Raw | ConvertFrom-Json
+          if ($manifest.version -ne '0.0.0-ci') { throw "Unexpected release manifest version: $($manifest.version)" }
+          if ($manifest.platform -ne 'windows-x64') { throw "Unexpected release platform: $($manifest.platform)" }
+          if ($manifest.commit -notmatch '^[0-9a-f]{40}$') { throw 'Release manifest is missing the source commit.' }

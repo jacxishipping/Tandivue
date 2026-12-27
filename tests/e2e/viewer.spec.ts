@@ -101,6 +101,36 @@ test('chat reaches other viewers and raises an unread badge', async ({ browser }
   }
 });
 
+test('annotations drawn by one viewer appear for another and clear', async ({ browser }) => {
+  const alice = await browser.newContext();
+  const bob = await browser.newContext();
+  try {
+    const alicePage = await openViewer(alice);
+    const bobPage = await openViewer(bob);
+    await waitAdmitted(alicePage);
+    await waitAdmitted(bobPage);
+    const bobLayer = bobPage.getByLabel('Shared screen annotations');
+    const before = await bobLayer.locator('polyline').count();
+
+    await alicePage.getByRole('button', { name: 'Annotate' }).click();
+    const layer = alicePage.getByLabel('Draw on the shared screen');
+    await expect(layer).toBeVisible();
+    const box = await layer.boundingBox();
+    if (!box) throw new Error('Annotation layer is not visible.');
+    await alicePage.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.5);
+    await alicePage.mouse.down();
+    await alicePage.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.8, { steps: 6 });
+    await alicePage.mouse.up();
+    await expect(bobLayer.locator('polyline')).toHaveCount(before + 1);
+
+    await alicePage.getByRole('button', { name: 'Clear marks' }).click();
+    await expect(bobLayer.locator('polyline')).toHaveCount(0);
+  } finally {
+    await alice.close();
+    await bob.close();
+  }
+});
+
 test('a shared file appears for other viewers and downloads', async ({ browser }) => {
   await host({ action: 'files', enabled: true });
   const alice = await browser.newContext();

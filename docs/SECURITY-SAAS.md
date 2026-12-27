@@ -6,7 +6,7 @@ Internet-facing production uses **identity before pairing**, **edge enrollment s
 
 | Control | Implementation |
 |--------|------------------|
-| Dashboard login | `web/middleware.ts` + `DASHBOARD_AUTH_MODE` (production fails closed when unset) |
+| Dashboard login | `web/proxy.ts` + `DASHBOARD_AUTH_MODE` (production fails closed when unset) |
 | Pairing | Browser → `POST /api/pair` (authenticated) → edge `POST /pair` with `X-Pairing-Service-Key` |
 | Single-use codes | Edge deletes pairing entry on success (`bridge/server.mjs`) |
 | Host enrollment | `AGENT_REGISTRATION_SECRET` header on `/_agent` WebSocket |
@@ -64,7 +64,7 @@ Suggested alerts:
 
 - Terminate TLS at nginx or Cloudflare; enable WAF rules on `/pair` and `/_agent`.
 - Run an external pen test on: pairing brute force, WebSocket auth, session token replay, CORS bypass, clipboard abuse.
-- Code signing for `Tandivue.Host.exe` remains a separate release requirement.
+- Configure `WINDOWS_SIGNING_CERT_BASE64` and `WINDOWS_SIGNING_CERT_PASSWORD` before production distribution. Unsigned portable artifacts are explicitly identified in `release-manifest.json`; MSIX packaging remains separate release work.
 
 ## Rollout checklist
 
