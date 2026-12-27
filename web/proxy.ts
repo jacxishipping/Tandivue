@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { dashboardAuthEnabled, requireDashboardSession } from './lib/dashboard-auth';
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   if (!dashboardAuthEnabled()) return NextResponse.next();
   const session = await requireDashboardSession(request);
   if (session) return NextResponse.next();
